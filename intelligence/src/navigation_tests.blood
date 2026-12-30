@@ -1,23 +1,32 @@
 namespace insight
 
+priv fn index_buffer(mut parser: bloodtree.Parser, mut idx: Index, uri: str, text: str) {
+    let doc = bloodtree.parse(mut parser, text)
+    update(mut idx, uri, text, bloodtree.nodes(parser, doc))
+}
+
 test "references use the unsaved document and UTF-16 offsets across both extensions" {
     let idx = Index.new()
-    update(mut idx, "file:///lib.blood", "namespace app\npub fn square(n: i64) -> i64 { n * n }")
-    update(mut idx, "file:///main.🩸", "namespace app\nfn run() { square(1) }")
-    update(mut idx, "file:///main.🩸", "namespace app\nfn run() { let s = \"🩸\"; square(2) } // square")
+    let parser = provide { std.sys.SystemFs } { bloodtree.load(std.sys.Fs.read("parser/blood.bstb")?)? }
+    index_buffer(mut parser, mut idx, "file:///lib.blood", "namespace app\npub fn square(n: i64) -> i64 { n * n }")
+    index_buffer(mut parser, mut idx, "file:///main.🩸", "namespace app\nfn run() { square(1) }")
+    index_buffer(mut parser, mut idx, "file:///main.🩸", "namespace app\nfn run() { let s = \"🩸\"; square(2) } // square")
     let request = r#"{"textDocument":{"uri":"file:///lib.blood"},"position":{"line":1,"character":9},"context":{"includeDeclaration":false}}"#
     let result = handle(idx, "textDocument/references", request)
     assert result == r#"[{"uri":"file:///main.🩸","range":{"start":{"line":1,"character":25},"end":{"line":1,"character":31}}}]"#
 }
 
-test "rename follows interpolation and respects shadowed bindings" {
+test "rename expands shorthand fields without renaming a shadowed binding" {
     let idx = Index.new()
-    update(mut idx, "file:///main.blood", r#"namespace app
-fn say(n: i64) -> str {
-    if true { let n = 2; return "$n" }
-    "n = $n"
+    let parser = provide { std.sys.SystemFs } { bloodtree.load(std.sys.Fs.read("parser/blood.bstb")?)? }
+    index_buffer(mut parser, mut idx, "file:///main.blood", r#"namespace app
+pub struct Row { pub n: i64 }
+pub fn say(n: i64, other: Option<i64>) -> str {
+    let row = Row { n }
+    if other is .Some(n) { return "$n" }
+    "n = $n (row ${row.n})"
 }"#)
-    let request = r#"{"textDocument":{"uri":"file:///main.blood"},"position":{"line":3,"character":10},"newName":"count"}"#
+    let request = r#"{"textDocument":{"uri":"file:///main.blood"},"position":{"line":5,"character":10},"newName":"count"}"#
     let result = handle(idx, "textDocument/rename", request)
-    assert result == r#"{"changes":{"file:///main.blood":[{"range":{"start":{"line":1,"character":7},"end":{"line":1,"character":8}},"newText":"count"},{"range":{"start":{"line":3,"character":10},"end":{"line":3,"character":11}},"newText":"count"}]}}"#
+    assert result == r#"{"changes":{"file:///main.blood":[{"range":{"start":{"line":2,"character":11},"end":{"line":2,"character":12}},"newText":"count"},{"range":{"start":{"line":3,"character":20},"end":{"line":3,"character":21}},"newText":"n: count"},{"range":{"start":{"line":5,"character":10},"end":{"line":5,"character":11}},"newText":"count"}]}}"#
 }

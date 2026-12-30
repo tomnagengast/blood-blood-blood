@@ -24,7 +24,7 @@ priv fn bind_pattern(mut d: Document, from: u64, to: u64, start: u64, end: u64) 
 
 priv fn apply_scopes(mut d: Document, nodes: [bloodtree.Node]) {
     for n in nodes {
-        if n.field != "pattern" && n.field != "name" { continue }
+        if n.field != "pattern" && n.field != "name" && n.field != "right" { continue }
         let .Some(parent) = n.parent else { continue }
         if parent >= nodes.len() { continue }
         let p = nodes[parent]
@@ -43,7 +43,25 @@ priv fn apply_scopes(mut d: Document, nodes: [bloodtree.Node]) {
                 while first < end && d.s.word(first) != "{" { first = d.s.after(first) }
                 bind_pattern(mut d, from, to, first, end)
             },
-            "closure_parameter" | "loop_state" => {
+            "field_initializer" => {
+                let .Some(owner) = p.parent else { continue }
+                let head = d.s.at_byte(nodes[owner].start)
+                let ty = if d.s.name(head) { d.s.path(head, d.s.path_tail(head)) } else { "" }
+                d.initializers.insert(from, move ty)
+            },
+            "binary_expr" => {
+                if n.field != "right" || d.s.word(from - 1) != "is" { continue }
+                let condition = parent
+                while nodes[condition].kind == "binary_expr" && nodes[condition].field != "condition" {
+                    let .Some(next) = nodes[condition].parent else { break }
+                    condition = next
+                }
+                let body = d.s.at_byte(nodes[condition].end)
+                if nodes[condition].field == "condition" && d.s.word(body) == "{" {
+                    bind_pattern(mut d, from, to, to, d.s.end(body))
+                }
+            },
+            "block_params" | "closure_parameter" | "loop_state" => {
                 let .Some(owner) = p.parent else { continue }
                 if owner >= nodes.len() { continue }
                 let scope_end = d.s.at_byte(nodes[owner].end)
@@ -54,9 +72,4 @@ priv fn apply_scopes(mut d: Document, nodes: [bloodtree.Node]) {
             _ => (),
         }
     }
-}
-
-/// Refine lexical bindings using a Tree-sitter snapshot of the same open buffer.
-pub fn scopes(mut idx: Index, uri: str, nodes: [bloodtree.Node]) {
-    let _ = idx.docs.modify(uri, |mut d: Document| -> () { apply_scopes(mut d, nodes) })
 }

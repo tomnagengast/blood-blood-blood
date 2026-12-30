@@ -28,12 +28,13 @@ pub fn remove(mut idx: Index, uri: str) {
     }
 }
 
-pub fn update(mut idx: Index, uri: str, source: str) {
+pub fn update(mut idx: Index, uri: str, source: str, nodes: [bloodtree.Node]) {
     if idx.docs.get_view(uri) is .Some(previous) {
         if previous.s.text == source { return }
     }
     remove(mut idx, uri)
     let d = document(uri, source)
+    apply_scopes(mut d, nodes)
     for at in d.defs.keys_view() {
         let .Some(e) = d.defs.get_view(at) else { continue }
         if e.path.is_empty() { continue }
@@ -44,7 +45,7 @@ pub fn update(mut idx: Index, uri: str, source: str) {
     idx.docs.insert(uri.clone(), move d)
 }
 
-priv fn read_catalog(json: str) -> trie.RadixMap<Entry> fails { std.json.Bad } {
+priv fn read_catalog(idx: Index, json: str) -> trie.RadixMap<Entry> fails { std.json.Bad } {
     let result: trie.RadixMap<Entry> = trie.RadixMap.new()
     let rows = std.json.Cursor.new(json)
     while rows.next_elem()? is .Some(row) {
@@ -55,14 +56,15 @@ priv fn read_catalog(json: str) -> trie.RadixMap<Entry> fails { std.json.Bad } {
         let item = Entry {
             kind, signature, path: path.clone(), file: row.str_or("file", "")?, doc: row.str_or("doc", "")?,
         }
-        result.insert_str(path, move item)
+        // Keep only external symbols so a deleted workspace file cannot reappear.
+        if !covered(idx, item) { result.insert_str(path, move item) }
     }
     result
 }
 
 /// Replace the catalog atomically. A partial compiler response keeps the previous map.
 pub fn catalog(mut idx: Index, json: str) {
-    let incoming = read_catalog(json) catch { std.json.Bad { .. } => return }
+    let incoming = read_catalog(idx, json) catch { std.json.Bad { .. } => return }
     idx.library = move incoming
 }
 
@@ -75,8 +77,8 @@ priv fn entry(idx: Index, t: Target) -> Option<view Entry> from idx {
 priv fn covered(idx: Index, e: Entry) -> bool {
     if idx.globals.contains_str(e.path) { return true }
     if e.file.is_empty() || e.path.starts_with("std.") { return false }
-    for uri in idx.docs.keys_view() {
-        if uri.ends_with(e.file) && (uri.len() == e.file.len() || uri.byte(uri.len() - e.file.len() - 1) == '/') {
+    for doc in idx.docs.values_view() {
+        if doc.path.ends_with(e.file) && (doc.path.len() == e.file.len() || doc.path.byte(doc.path.len() - e.file.len() - 1) == '/') {
             return true
         }
     }

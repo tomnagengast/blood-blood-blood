@@ -2,8 +2,9 @@ namespace insight
 
 test "member snippets use a compiler signature and omit its receiver" {
     let idx = Index.new()
+    let parser = provide { std.sys.SystemFs } { bloodtree.load(std.sys.Fs.read("parser/blood.bstb")?)? }
     catalog(mut idx, r#"[{"kind":"fn","name":"lib.Panel.resize","sig":"pub fn lib.Panel.resize(mut p: lib.Panel, width: u64)","doc":"Resize a panel."}]"#)
-    update(mut idx, "file:///app.blood", "namespace app\nfn run(panel: lib.Panel) {\n    panel.res\n}")
+    index_buffer(mut parser, mut idx, "file:///app.blood", "namespace app\nfn run(panel: lib.Panel) {\n    panel.res\n}")
     let request = r#"{"textDocument":{"uri":"file:///app.blood"},"position":{"line":2,"character":13}}"#
     let result = handle(idx, "textDocument/completion", request)
     assert result == r#"{"isIncomplete":false,"items":[{"label":"resize","kind":2,"detail":"pub fn lib.Panel.resize(mut p: lib.Panel, width: u64)","documentation":"Resize a panel.","sortText":"1000","insertText":"resize(${1:width})$0","insertTextFormat":2}]}"#
@@ -11,7 +12,8 @@ test "member snippets use a compiler signature and omit its receiver" {
 
 test "signature help counts complete calls as single arguments" {
     let idx = Index.new()
-    update(mut idx, "file:///app.blood", r#"namespace app
+    let parser = provide { std.sys.SystemFs } { bloodtree.load(std.sys.Fs.read("parser/blood.bstb")?)? }
+    index_buffer(mut parser, mut idx, "file:///app.blood", r#"namespace app
 fn pair(left: i64, right: i64) -> i64 { left + right }
 fn sample() { pair(pair(1, 2), "#)
     let request = r#"{"textDocument":{"uri":"file:///app.blood"},"position":{"line":2,"character":31}}"#

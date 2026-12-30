@@ -112,12 +112,6 @@ priv fn signature_help(idx: Index, d: Document, pos: Position) -> str {
         if call_signature(idx, d, open) is .Some(sig) {
             let args = arguments(d.s, open, next)
             let active = args.len() - 1
-            let arg = args[active]
-            if d.s.word(arg + 1) == ":" {
-                for i in 0..sig.parameters.len() {
-                    if param_name(sig.parameters[i].label) == d.s.word(arg) { active = i; break }
-                }
-            }
             if !sig.parameters.is_empty() { active = std.num.min(active, sig.parameters.len() - 1) }
             return std.json.encode(SignatureHelp { signatures: [sig], active_parameter: active })
         }

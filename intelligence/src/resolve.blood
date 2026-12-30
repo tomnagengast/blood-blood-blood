@@ -44,7 +44,14 @@ pub fn Source.callee(s: Source, open: u64) -> u64 {
 priv fn type_of(idx: Index, target: Target, depth: u64) -> str {
     if depth > MAX_HOPS { return "" }
     let .Some(e) = entry(idx, target) else { return "" }
-    if !e.ty.is_empty() { return e.ty.clone() }
+    if !e.ty.is_empty() {
+        // A return type belongs to the declaring namespace, even across inferred locals.
+        if idx.docs.get_view(target.key) is .Some(owner) && idx.globals.contains_str(qualified(owner.ns, nominal(e.ty))) {
+            if (try e.ty.strip_prefix("view ")) is .Ok(ty) { return "view ${qualified(owner.ns, ty)}" }
+            return qualified(owner.ns, e.ty)
+        }
+        return e.ty.clone()
+    }
     match e.kind {
         .Type | .Struct | .Enum | .Interface => return e.path.clone(),
         _ => (),
@@ -94,13 +101,11 @@ priv fn argument_label(idx: Index, d: Document, open: u64, name: str, depth: u64
     if callee == 0 || d.defs.contains(callee) { return .None }
     let .Some(t) = resolve(idx, d, callee, depth + 1) else { return .None }
     let .Some(owner) = idx.docs.get_view(t.key) else { return .None }
-    let args = owner.s.skip_angles(t.at + 1)
-    for label in owner.s.labels(args) {
-        if owner.s.word(label) == name {
-            return .Some(Target { key: t.key.clone(), at: label })
-        }
-    }
-    .None
+    // Blood call labels initialize fields of the trailing struct argument.
+    let args = owner.s.labels(owner.s.skip_angles(t.at + 1))
+    if args.is_empty() { return .None }
+    let ty = nominal(owner.s.annotation(args[args.len() - 1] + 1))
+    member(idx, owner, ty, name)
 }
 
 priv fn resolve(idx: Index, d: Document, at: u64, depth: u64) -> Option<Target> {
@@ -118,8 +123,7 @@ priv fn resolve(idx: Index, d: Document, at: u64, depth: u64) -> Option<Target> 
     if d.s.word(at + 1) == ":" && d.s.word(parent) == "(" {
         return argument_label(idx, d, parent, word, depth)
     }
-    if d.s.word(at + 1) == ":" && parent > 1 && d.s.word(parent) == "{" && d.s.name(parent - 1) {
-        let ty = d.s.path(d.s.path_head(parent - 1), parent - 1)
+    if d.s.word(at + 1) == ":" && d.initializers.get_view(at) is .Some(ty) {
         return member(idx, d, ty, word)
     }
     if local(d, word, at) is .Some(t) { return .Some(move t) }

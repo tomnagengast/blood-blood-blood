@@ -60,6 +60,8 @@ priv struct Implementation {
 priv struct Document {
     impls: Vec<Implementation> = [],
     uri: str,
+    path: str,
+    initializers: Map<u64, str> = Map.new(),
     s: Source,
     ns: str,
     defs: Map<u64, Entry>,
@@ -271,7 +273,9 @@ priv fn implementation(mut d: Document, start: u64) {
 }
 
 priv fn document(uri: str, text: str) -> Document {
-    let d = Document { uri: uri.clone(), s: scan(text), ns: "", defs: Map.new(), by_name: Map.new(), owners: Map.new() }
+    let path = ""
+    std.enc.push_percent_decode_lossy(mut path, uri)
+    let d = Document { uri: uri.clone(), path, s: scan(text), ns: "", defs: Map.new(), by_name: Map.new(), owners: Map.new() }
     for i in 1..d.s.len() {
         let parent = d.s.tokens[i].parent
         if d.s.word(i) == "namespace" && d.s.name(i + 1) {

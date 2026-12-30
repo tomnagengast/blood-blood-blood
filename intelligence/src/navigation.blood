@@ -56,13 +56,20 @@ priv fn implementations(idx: Index, t: Target) -> str {
     std.json.encode(found)
 }
 
+priv fn shorthand(doc: Document, at: u64) -> bool {
+    doc.initializers.contains(at) && doc.s.word(at + 1) != ":"
+}
+
 priv fn occurrences(idx: Index, doc: Document, t: Target, name: str) -> Vec<u64> {
     let found: Vec<u64> = []
     if !doc.s.text.contains(name) { return found }
     for i in 1..doc.s.len() {
         if doc.s.word(i) != name { continue }
         if resolve(idx, doc, i, 0) is .Some(hit) {
-            if hit == t { found.push(i) }
+            if hit == t { found.push(i); continue }
+        }
+        if shorthand(doc, i) && doc.initializers.get_view(i) is .Some(ty) {
+            if member(idx, doc, ty, name) is .Some(field) && field == t { found.push(i) }
         }
     }
     found
@@ -73,7 +80,7 @@ priv fn references(idx: Index, t: Target, include: bool) -> str {
     let found: Vec<Location> = []
     let name = if idx.docs.get_view(t.key) is .Some(owner) { owner.s.word(t.at).to_owned() } else { leaf(e.path) }
     for doc in idx.docs.values_view() {
-        if e.path.is_empty() && e.kind != .Parameter && doc.uri != t.key { continue }
+        if e.path.is_empty() && doc.uri != t.key { continue }
         for i in occurrences(idx, doc, t, name) {
             if include || doc.uri != t.key || i != t.at { found.push(location(doc, i)) }
         }
@@ -134,12 +141,15 @@ priv fn rename(idx: Index, t: Target, new_name: str) -> str {
     let .Some(owner) = idx.docs.get_view(t.key) else { return "null" }
     if collides(idx, owner, e, new_name) { return "null" }
     let name = owner.s.word(t.at)
+    let field = e.kind == .Property
     let changes: Map<str, Vec<Edit>> = Map.new()
     for doc in idx.docs.values_view() {
-        if e.path.is_empty() && e.kind != .Parameter && doc.uri != t.key { continue }
+        if e.path.is_empty() && doc.uri != t.key { continue }
         for i in occurrences(idx, doc, t, name) {
-            if doc.s.word(i - 1) != "." && local(doc, new_name, i).is_some() { return "null" }
-            changes.push_entry(doc.uri.clone(), Edit { range: doc.s.tokens[i].span, new_text: new_name.clone() })
+            if !field && doc.s.word(i - 1) != "." && local(doc, new_name, i).is_some() { return "null" }
+            let new_text = if !shorthand(doc, i) { new_name.clone() }
+                else if field { "$new_name: $name" } else { "$name: $new_name" }
+            changes.push_entry(doc.uri.clone(), Edit { range: doc.s.tokens[i].span, new_text })
         }
     }
     std.json.encode(WorkspaceEdit { changes })

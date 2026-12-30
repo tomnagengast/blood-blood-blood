@@ -8,4 +8,5 @@ Package {
         Dep { name: "trie", source: .Path { path: "../.build/blood/pkg/trie" }, caps: [] },
     ]
     caps: [.Random]
+    test_caps: [.Fs]
 }
