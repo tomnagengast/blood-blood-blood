@@ -33,10 +33,13 @@ The [icon generator](tools/icon/README.md) is a separate Blood project. npm supp
 
 ## Check the packaged extension
 
-Install the VSIX matching the workspace host in an isolated profile. Open `examples/tempo` and run **Blood: Show Project Status**.
+Install the VSIX matching the workspace host in an isolated profile. Use **Blood: Open Tap Tempo Sample…** to copy the packaged example into a fresh directory. Run **Blood: Show Project Status** and check the project in the Blood sidebar.
 
 - In `src/main.blood`, press F12 on `bpm`. It should open the declaration in `src/tempo.🩸`. Rename it in the preview and check that the call in the other file is included.
-- Run all three tests. Change the expected value of the first assertion to `121`, save and rerun. The failure should link to the assertion. Restore `120`.
+- Run all three tests. Change the expected value of the first assertion to `121`, save and rerun. The failure should link to the assertion and show actual `120` versus expected `121`. Restore `120`.
+- In a continuous run with `vscode-blood.affectedTestsOnSave` enabled, save `src/tempo.🩸` and check that the three tests rerun. Check a manifest save with the same selection.
 - Run the project and check for `120 BPM`. With LLDB installed, set a breakpoint in `bpm` and inspect `taps` and `seconds` for `16` and `8`.
+- Save a benchmark named `main`, then compare with it. The report should include `tempo.bench_bpm` and both median times.
+- In a disposable, clean Git checkout, preview a migration from a previous compiler pin. Confirm it, check the diff and verify that **Check Project** starts in that folder.
 - Preview the sample README and inspect its highlighted test block. For a restricted workspace, check the same preview with compiler features disabled.
 - When changing the chat integration, opt in on the sample and ask which tests reach `tempo.bpm`. Check the three test names. Disable the integration again.
