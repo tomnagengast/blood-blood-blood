@@ -1,0 +1,83 @@
+namespace addon
+
+priv fn start_services(s: V, p: V) needs { Node } {
+    let server = connect(s, p, p.get("compiler"), s.strings(["lsp", "--stdio"]), false)
+    p.set("server", server)
+    let uri = p.get("folder").get("uri").uri_key()
+    let general = s.obj().with("positionEncodings", s.strings(["utf-16"]))
+    let params = s.obj().with("rootUri", uri).with("processId", s.global().get("process").get("pid"))
+        .with("capabilities", s.obj().with("general", general))
+    let _ = rpc(s, server, "initialize", params, s.none()).call("then", [s.bind("initialized", [server])])
+}
+
+priv fn initialized(s: V, ch: V, result: V) -> V needs { Node } {
+    let p = ch.get("project")
+    if p.get("disposed").flag() { return s.none() }
+    if !result.exists() { return quit_channel(s, ch, "Initialization failed") }
+    notify(ch, "initialized", s.obj())
+    ch.set("live", s.b(true))
+    let docs = p.get("opened").values()
+    for i in 0..docs.count() { sync_channel(ch, "open", docs.at(i)) }
+    ch.get("ready").call("resolve", [ch])
+}
+
+priv fn close_services(s: V, p: V) needs { Node } {
+    let _ = quit_channel(s, p.get("server"), "")
+    let _ = quit_channel(s, p.get("worker"), "")
+}
+
+priv fn sync_document(s: V, p: V, action: str, doc: V) needs { Node } {
+    let _ = s
+    sync_channel(p.get("server"), action, doc)
+    sync_channel(p.get("worker"), action, doc)
+}
+
+priv fn sync_channel(ch: V, action: str, doc: V) needs { Node } {
+    if !ch.get("live").flag() || ch.get("closed").flag() { return }
+    let uri = doc.get("uri")
+    let item = doc.obj().with("uri", uri.uri_key())
+    let params = doc.obj().with("textDocument", item)
+    if ch.get("lines").flag() { params.set("path", uri.get("fsPath")) }
+    match action {
+        "open" => {
+            item.set("languageId", doc.s("blood"))
+            item.set("version", doc.get("version"))
+            item.set("text", doc.call("getText", []))
+            notify(ch, "textDocument/didOpen", params)
+        },
+        "change" => {
+            item.set("version", doc.get("version"))
+            let change = doc.obj().with("text", doc.call("getText", []))
+            notify(ch, "textDocument/didChange", params.with("contentChanges", doc.list([change])))
+        },
+        "save" => notify(ch, "textDocument/didSave", params),
+        "close" => notify(ch, "textDocument/didClose", params),
+        _ => {},
+    }
+}
+
+pub fn V.position(s: V, value: V) -> V needs { Node } {
+    s.code().get("Position").make([value.get("line"), value.get("character")])
+}
+pub fn V.range(s: V, value: V) -> V needs { Node } {
+    s.code().get("Range").make([s.position(value.get("start")), s.position(value.get("end"))])
+}
+pub fn V.uri(s: V, value: V) -> V needs { Node } { s.code().get("Uri").call("parse", [value]) }
+
+priv fn diagnostics(s: V, p: V, params: V) needs { Node } {
+    let uri = s.uri(params.get("uri"))
+    let doc = p.get("opened").call("get", [uri.uri_key()])
+    if params.get("version").exists() && doc.exists() && !doc.get("version").same(params.get("version")) { return }
+    let items = s.list([])
+    let errors = params.get("diagnostics")
+    for i in 0..errors.count() {
+        let err = errors.at(i)
+        let severity = err.get("severity").number()
+        let level = if severity >= 1 && severity <= 4 { severity - 1 } else { 0u64 }
+        let item = s.code().get("Diagnostic").make([s.range(err.get("range")), err.get("message"), s.n(level)])
+        item.set("source", s.s("Blood"))
+        item.set("code", err.get("code"))
+        items.push(item)
+    }
+    let _ = s.get("diagnostics").call("set", [uri, items])
+}

@@ -1,0 +1,48 @@
+namespace bloodcode
+
+pub struct Frames {
+    pub messages: Vec<str> = []
+    pub pending: str = ""
+    pub invalid: bool = false
+}
+
+/// The compiler uses LSP byte counts. The companion uses one JSON value per line.
+/// stdout has a UTF-8 decoder, so the last read may stop inside a frame but never a scalar.
+pub fn frames(input: str, lines: bool) -> Frames {
+    let out = Frames {}
+    let start = 0u64
+    let limit = 64u64 * 1024 * 1024
+    while start < input.len() {
+        let delimiter = if lines { "\n" } else { "\r\n\r\n" }
+        let split = std.text.find_from(input, delimiter, start) catch { NotFound => break }
+        if lines {
+            if split > start { out.messages.push(input[start..split].clone()) }
+            start = split + 1
+            continue
+        }
+        let size = 0u64
+        for header in input[start..split].clone().split("\r\n") {
+            if header.len() >= 15 && header.is_char_boundary(15) && std.text.eq_ignore_ascii_case(header[0..15], "Content-Length:") {
+                size = std.text.parse_u64(header[15..header.len()].clone().trim()) catch {
+                    std.Malformed { .. } => 0,
+                    std.Overflow { .. } => 0,
+                }
+            }
+        }
+        if size == 0 || size > limit { out.invalid = true; return out }
+        let body = split + 4
+        if size > input.len() - body { break }
+        if !input.is_char_boundary(body + size) { out.invalid = true; return out }
+        out.messages.push(input[body..body + size].clone())
+        start = body + size
+    }
+    if input.len() - start > limit { out.invalid = true }
+    else { out.pending = input[start..input.len()].clone() }
+    out
+}
+
+test "a split LSP response counts emoji in bytes and retains the next header" {
+    let batch = frames("Content-Length: 6\r\n\r\n\"🩸\"Content-Length: 2\r\n\r\n{", false)
+    assert batch.messages == ["\"🩸\""]
+    assert batch.pending == "Content-Length: 2\r\n\r\n{"
+}

@@ -1,0 +1,96 @@
+namespace addon
+
+/// Both processes speak JSON-RPC. Only the compiler uses Content-Length framing.
+priv fn connect(s: V, p: V, exe: V, args: V, lines: bool) -> V needs { Node } {
+    let options = s.obj().with("cwd", p.get("cwd")).with("windowsHide", s.b(true))
+    let child = s.builtin("child_process").call("spawn", [exe, args, options])
+    let ch = s.obj().with("child", child).with("lines", s.b(lines)).with("project", p)
+        .with("pending", s.map()).with("buffer", s.s("")).with("ready", s.promise())
+    for stream in ["stdout", "stderr"] {
+        let output = child.get(stream)
+        let _ = output.call("setEncoding", [s.s("utf8")])
+        let _ = output.call("on", [s.s("data"), s.bind(stream, [ch])])
+    }
+    let failure = s.bind("processError", [ch])
+    let _ = child.call("on", [s.s("error"), failure])
+    let _ = child.get("stdin").call("on", [s.s("error"), failure])
+    let _ = child.call("on", [s.s("close"), s.bind("processClosed", [ch])])
+    ch
+}
+
+priv fn send(ch: V, method: str, params: V, id: V) needs { Node } {
+    if !ch.exists() || ch.get("closed").flag() { return }
+    let data = ch.obj().with("jsonrpc", ch.s("2.0")).with("id", id).with("method", ch.s(method)).with("params", params).json()
+    let len = data.len()
+    let frame = if ch.get("lines").flag() { "$data\n" } else { "Content-Length: $len\r\n\r\n$data" }
+    let _ = ch.get("child").get("stdin").call("write", [ch.s(frame)])
+}
+
+priv fn notify(ch: V, method: str, params: V) needs { Node } {
+    send(ch, method, params, ch.none())
+}
+
+priv fn rpc(s: V, ch: V, method: str, params: V, token: V) -> V needs { Node } {
+    let job = s.promise()
+    if !ch.exists() || ch.get("closed").flag() || token.get("isCancellationRequested").flag() {
+        let _ = job.call("resolve", [s.none()])
+        return job.get("promise")
+    }
+    let id = s.n(ch.get("next").number() + 1)
+    ch.set("next", id)
+    let _ = ch.get("pending").call("set", [id, job])
+    let cancel = s.bind("cancel", [ch, id])
+    job.set("timer", s.global().call("setTimeout", [cancel, s.n(30000)]))
+    if token.exists() { job.set("subscription", token.call("onCancellationRequested", [cancel])) }
+    send(ch, method, params, id)
+    job.get("promise")
+}
+
+priv fn resolve(ch: V, id: V, result: V) needs { Node } {
+    let waiting = ch.get("pending")
+    let job = waiting.call("get", [id])
+    if !job.exists() { return }
+    let _ = waiting.call("delete", [id])
+    let _ = job.global().call("clearTimeout", [job.get("timer")])
+    let _ = job.get("subscription").call("dispose", [])
+    let _ = job.call("resolve", [result])
+}
+
+priv fn quit_channel(s: V, ch: V, message: str) -> V needs { Node } {
+    if !ch.exists() || ch.get("closed").flag() { return s.none() }
+    ch.set("closed", s.b(true))
+    let _ = ch.get("ready").call("resolve", [s.none()])
+    let keys = s.global().get("Array").call("from", [ch.get("pending").call("keys", [])])
+    for i in 0..keys.count() { resolve(ch, keys.at(i), s.none()) }
+    let _ = ch.get("child").call("kill", [])
+    if !ch.get("project").get("disposed").flag() {
+        let name = if ch.get("lines").flag() { "editor service" } else { "language server" }
+        s.log("Blood $name stopped. $message")
+    }
+    s.none()
+}
+
+priv fn receive(s: V, ch: V, chunk: V) -> V needs { Node } {
+    if ch.get("closed").flag() { return s.none() }
+    let data = ch.get("buffer").text()
+    data.push(chunk.text())
+    let batch = bloodcode.frames(data, ch.get("lines").flag())
+    if batch.invalid { return quit_channel(s, ch, "Invalid message framing") }
+    ch.set("buffer", s.s(batch.pending))
+    for message in batch.messages {
+        let packet = s.parse(message)
+        if !packet.exists() { return quit_channel(s, ch, "Invalid JSON") }
+        let method = packet.get("method").text()
+        let params = packet.get("params")
+        if method == "textDocument/publishDiagnostics" {
+            diagnostics(s, ch.get("project"), params)
+        } else if method == "window/logMessage" || method == "window/showMessage" {
+            s.log(params.get("message").text())
+        } else if packet.get("id").exists() && method == "" {
+            let reason = packet.get("error").get("message")
+            if reason.exists() { s.log(reason.text()) }
+            resolve(ch, packet.get("id"), packet.get("result"))
+        }
+    }
+    s.none()
+}

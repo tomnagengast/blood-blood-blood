@@ -1,0 +1,135 @@
+namespace addon
+
+pub fn V.uri_key(uri: V) -> V needs { Node } { uri.call("toString", []) }
+
+pub fn V.project(s: V, uri: V) -> V needs { Node } {
+    if !uri.exists() { return s.none() }
+    let folder = s.workspace().call("getWorkspaceFolder", [uri])
+    if !folder.exists() { return s.none() }
+    s.get("projects").call("get", [folder.get("uri").uri_key()])
+}
+
+priv fn enabled(s: V) -> bool needs { Node } {
+    if !s.workspace().get("isTrusted").flag() { return false }
+    let mode = s.setting("compilerFeatures").text()
+    mode == "on" || (mode == "auto" && !s.code().get("extensions").call("getExtension", [s.s("legacycodehq.blood")]).exists())
+}
+
+priv fn compiler_path(s: V) -> V needs { Node } {
+    let path = s.setting("compilerPath")
+    if path.text() != "" { return path }
+    let process = s.global().get("process")
+    let env = process.get("env").get("BLOOD_COMPILER")
+    if env.text() != "" { return env }
+    let exe = if process.get("platform").text() == "win32" { "blood.exe" } else { "blood" }
+    let bin = s.builtin("path").call("join", [s.builtin("os").call("homedir", []), s.s(".blood"), s.s("bin"), s.s(exe)])
+    if s.builtin("fs").call("existsSync", [bin]).flag() { bin } else { s.s(exe) }
+}
+
+priv fn manifest(s: V, cwd: V) -> bool needs { Node } {
+    for filename in ["package.blood", "workspace.blood"] {
+        let file = s.builtin("path").call("join", [cwd, s.s(filename)])
+        if s.builtin("fs").call("existsSync", [file]).flag() { return true }
+    }
+    false
+}
+
+priv fn start_folder(s: V, folder: V) -> V needs { Node } {
+    let uri = folder.get("uri")
+    if uri.get("scheme").text() != "file" { return s.none() }
+    let current = s.get("projects").call("get", [uri.uri_key()])
+    if current.exists() { return current }
+    let cwd = uri.get("fsPath")
+    let p = s.obj().with("folder", folder).with("cwd", cwd).with("compiler", compiler_path(s))
+        .with("opened", s.map()).with("ready", s.promise()).with("manifest", s.b(manifest(s, cwd)))
+    let _ = s.get("projects").call("set", [uri.uri_key(), p])
+    let options = s.obj().with("cwd", cwd).with("timeout", s.n(10000)).with("windowsHide", s.b(true))
+    p.set("probe", s.builtin("child_process").call("execFile", [
+        p.get("compiler"), s.strings(["--version"]), options, s.bind("version", [p]),
+    ]))
+    p
+}
+
+priv fn compiler_ready(s: V, p: V, error: V, output: V) -> V needs { Node } {
+    if p.get("disposed").flag() { return s.none() }
+    p.set("probe", s.none())
+    let version = bloodcode.version(output.text())
+    let path = p.get("compiler").text()
+    if error.exists() || !bloodcode.supported(version) {
+        let reason = if version != "" { "Found Blood $version at $path." } else { "Could not run Blood at $path." }
+        let message = "$reason Install Blood 0.0.28 or newer on this workspace host."
+        s.log(message)
+        p.set("problem", s.s(message))
+        let _ = p.get("ready").call("resolve", [s.none()])
+        return s.window().call("showWarningMessage", [s.s(message), s.s("Set Compiler Path")])
+            .call("then", [s.bind("chooseCompiler", [])])
+    }
+    p.set("version", s.s(version))
+    s.log("Using Blood $version at $path")
+    start_services(s, p)
+    p.get("ready").call("resolve", [p])
+}
+
+priv fn stop(s: V) -> V needs { Node } {
+    if !s.get("projects").exists() { return s.none() }
+    let projects = s.get("projects").values()
+    for i in 0..projects.count() {
+        let p = projects.at(i)
+        p.set("disposed", s.b(true))
+        let _ = p.get("ready").call("resolve", [s.none()])
+        let _ = p.get("probe").call("kill", [])
+        close_services(s, p)
+    }
+    let _ = s.get("projects").call("clear", [])
+    let _ = s.get("diagnostics").call("clear", [])
+    s.none()
+}
+
+priv fn restart(s: V) -> V needs { Node } {
+    let _ = stop(s)
+    if !enabled(s) { return s.none() }
+    let folders = s.workspace().get("workspaceFolders")
+    for i in 0..folders.count() {
+        let folder = folders.at(i)
+        if folder.get("uri").get("scheme").text() == "file" && manifest(s, folder.get("uri").get("fsPath")) {
+            let _ = start_folder(s, folder)
+        }
+    }
+    let docs = s.workspace().get("textDocuments")
+    for i in 0..docs.count() { let _ = document_event(s, "open", docs.at(i)) }
+    s.none()
+}
+
+priv fn document_event(s: V, action: str, doc: V) -> V needs { Node } {
+    let uri = doc.get("uri")
+    if doc.get("languageId").text() != "blood" || uri.get("scheme").text() != "file" { return s.none() }
+    let p = s.project(uri)
+    if !p.exists() && action == "open" && enabled(s) {
+        p = start_folder(s, s.workspace().call("getWorkspaceFolder", [uri]))
+    }
+    if !p.exists() { return s.none() }
+    if action == "close" {
+        let _ = p.get("opened").call("delete", [uri.uri_key()])
+        let _ = s.get("diagnostics").call("delete", [uri])
+    } else {
+        let _ = p.get("opened").call("set", [uri.uri_key(), doc])
+    }
+    if p.get("version").exists() { sync_document(s, p, action, doc) }
+    s.none()
+}
+
+priv fn watch_projects(s: V) needs { Node } {
+    s.set("projects", s.map())
+    s.set("diagnostics", s.code().get("languages").call("createDiagnosticCollection", [s.s("blood")]))
+    s.keep(s.get("diagnostics"))
+    let w = s.workspace()
+    s.keep(w.call("onDidGrantWorkspaceTrust", [s.bind("restart", [])]))
+    s.keep(w.call("onDidChangeWorkspaceFolders", [s.bind("restart", [])]))
+    s.keep(w.call("onDidChangeConfiguration", [s.bind("config", [])]))
+    s.keep(w.call("onDidOpenTextDocument", [s.bind("open", [])]))
+    s.keep(w.call("onDidChangeTextDocument", [s.bind("change", [])]))
+    s.keep(w.call("onDidSaveTextDocument", [s.bind("save", [])]))
+    s.keep(w.call("onDidCloseTextDocument", [s.bind("close", [])]))
+    s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.restart"), s.bind("restart", [])]))
+    let _ = restart(s)
+}

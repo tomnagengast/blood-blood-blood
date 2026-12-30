@@ -1,0 +1,154 @@
+namespace addon
+
+priv fn kind(s: V, value: V) -> V needs { Node } {
+    let index = value.number()
+    if index == 0 { s.n(0) } else { s.n(index - 1) }
+}
+
+priv fn location(s: V, item: V) -> V needs { Node } {
+    s.code().get("Location").make([s.uri(item.get("uri")), s.range(item.get("range"))])
+}
+
+priv fn markdown(s: V, contents: V) -> V needs { Node } {
+    let value = if contents.kind() == 4 { contents } else { contents.get("value") }
+    s.code().get("MarkdownString").make([value])
+}
+
+priv fn symbol(s: V, item: V) -> V needs { Node } {
+    let detail = item.get("detail").text()
+    let entry = s.code().get("DocumentSymbol").make([item.get("name"), s.s(detail), kind(s, item.get("kind")),
+        s.range(item.get("range")), s.range(item.get("selectionRange"))])
+    let children = item.get("children")
+    for i in 0..children.count() { entry.get("children").push(symbol(s, children.at(i))) }
+    entry
+}
+
+priv fn convert(s: V, name: str, result: V) -> V needs { Node } {
+    match name {
+        "prepareRename" => return s.range(result),
+        "rename" => return workspace_edit(s, result),
+        "completion" => return completion(s, result),
+        "signatureHelp" => return signatures(s, result),
+        "semanticTokens/full" => {
+            let data = s.global().get("Uint32Array").make([result.get("data")])
+            return s.code().get("SemanticTokens").make([data])
+        },
+        _ => {},
+    }
+    if name == "hover" {
+        let range = if result.get("range").exists() { s.range(result.get("range")) } else { s.none() }
+        return s.code().get("Hover").make([markdown(s, result.get("contents")), range])
+    }
+    if (name == "definition" || name == "implementation" || name == "typeDefinition") && !result.is_list() {
+        return location(s, result)
+    }
+    let out = s.list([])
+    for i in 0..result.count() {
+        let item = result.at(i)
+        let value = match name {
+            "definition" | "implementation" | "typeDefinition" | "references" => location(s, item),
+            "prepareCallHierarchy" => call_item(s, item),
+            "callHierarchy/incomingCalls" => call_edge(s, item, true),
+            "callHierarchy/outgoingCalls" => call_edge(s, item, false),
+            "selectionRange" => selection(s, item),
+            "codeAction" => code_action(s, item),
+            "inlayHint" => s.code().get("InlayHint").make([s.position(item.get("position")), item.get("label"), item.get("kind")])
+                .with("paddingLeft", item.get("paddingLeft")).with("paddingRight", item.get("paddingRight")),
+            "documentSymbol" => symbol(s, item),
+            "workspace/symbol" => s.code().get("SymbolInformation").make([item.get("name"), kind(s, item.get("kind")),
+                item.get("containerName"), location(s, item.get("location"))]),
+            "documentHighlight" => s.code().get("DocumentHighlight").make([s.range(item.get("range")), kind(s, item.get("kind"))]),
+            "foldingRange" => s.code().get("FoldingRange").make([item.get("startLine"), item.get("endLine")]),
+            _ => s.none(),
+        }
+        if value.exists() { out.push(value) }
+    }
+    out
+}
+
+priv fn completion(s: V, result: V) -> V needs { Node } {
+    let out = s.list([])
+    let items = result.get("items")
+    for i in 0..items.count() {
+        let item = items.at(i)
+        let index = item.get("kind").number()
+        let tag = match index {
+            17 => s.n(16),
+            18 => s.n(17),
+            _ => kind(s, item.get("kind")),
+        }
+        let suggestion = s.code().get("CompletionItem").make([item.get("label"), tag])
+        suggestion.set("detail", item.get("detail"))
+        suggestion.set("sortText", item.get("sortText"))
+        let docs = item.get("documentation")
+        if docs.exists() { suggestion.set("documentation", markdown(s, docs)) }
+        let text = item.get("insertText")
+        if text.exists() {
+            if item.get("insertTextFormat").number() == 2 {
+                suggestion.set("insertText", s.code().get("SnippetString").make([text]))
+            } else { suggestion.set("insertText", text) }
+        }
+        out.push(suggestion)
+    }
+    s.code().get("CompletionList").make([out, result.get("isIncomplete")])
+}
+
+priv fn signatures(s: V, result: V) -> V needs { Node } {
+    let out = s.code().get("SignatureHelp").make([])
+    let signatures = result.get("signatures")
+    for i in 0..signatures.count() {
+        let info = signatures.at(i)
+        let sig = s.code().get("SignatureInformation").make([info.get("label"), info.get("documentation")])
+        let params = info.get("parameters")
+        for j in 0..params.count() {
+            let arg = params.at(j)
+            sig.get("parameters").push(s.code().get("ParameterInformation").make([arg.get("label"), arg.get("documentation")]))
+        }
+        out.get("signatures").push(sig)
+    }
+    out.with("activeSignature", result.get("activeSignature")).with("activeParameter", result.get("activeParameter"))
+}
+
+priv fn workspace_edit(s: V, edit: V) -> V needs { Node } {
+    let changes = edit.get("changes")
+    if !changes.exists() { return s.none() }
+    let keys = s.global().get("Object").call("keys", [changes])
+    let result = s.code().get("WorkspaceEdit").make([])
+    for i in 0..keys.count() {
+        let target = s.uri(keys.at(i))
+        if !s.project(target).exists() { return s.none() }
+        let edits = changes.get(keys.at(i).text())
+        for j in 0..edits.count() {
+            let change = edits.at(j)
+            let _ = result.call("replace", [target, s.range(change.get("range")), change.get("newText")])
+        }
+    }
+    result
+}
+
+priv fn code_action(s: V, item: V) -> V needs { Node } {
+    let edit = workspace_edit(s, item.get("edit"))
+    if !edit.exists() { return s.none() }
+    s.code().get("CodeAction").make([item.get("title"), s.code().get("CodeActionKind").get("QuickFix")])
+        .with("edit", edit).with("isPreferred", item.get("isPreferred"))
+}
+
+priv fn selection(s: V, item: V) -> V needs { Node } {
+    let parent = if item.get("parent").exists() { selection(s, item.get("parent")) } else { s.none() }
+    s.code().get("SelectionRange").make([s.range(item.get("range")), parent])
+}
+
+priv fn call_item(s: V, item: V) -> V needs { Node } {
+    s.code().get("CallHierarchyItem").make([kind(s, item.get("kind")), item.get("name"), item.get("detail"),
+        s.uri(item.get("uri")), s.range(item.get("range")), s.range(item.get("selectionRange"))])
+}
+
+priv fn call_edge(s: V, item: V, incoming: bool) -> V needs { Node } {
+    let ranges = s.list([])
+    let input = item.get("fromRanges")
+    for i in 0..input.count() { ranges.push(s.range(input.at(i))) }
+    if incoming {
+        return s.code().get("CallHierarchyIncomingCall").make([call_item(s, item.get("from")), ranges])
+    }
+    s.code().get("CallHierarchyOutgoingCall").make([call_item(s, item.get("to")), ranges])
+}

@@ -28,12 +28,48 @@ priv fn activate(s: V, context: V) -> V needs { Node } {
     s.set("context", context)
     s.set("output", s.window().call("createOutputChannel", [s.s("Blood")]))
     s.keep(s.get("output"))
+    register_providers(s)
+    watch_projects(s)
     s.obj().with("extendMarkdownIt", s.bind("markdown", []))
 }
 
 priv fn dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
     match action {
         "activate" => activate(s, a[0]),
+        "deactivate" => stop(s),
+        "restart" => restart(s),
+        "version" => compiler_ready(s, a[0], a[1], a[2]),
+        "chooseCompiler" => {
+            if a[0].exists() { return s.commands().call("executeCommand", [s.s("workbench.action.openSettings"), s.s("vscode-blood.compilerPath")]) }
+            s.none()
+        },
+        "config" => {
+            if a[0].call("affectsConfiguration", [s.s("vscode-blood.compilerPath")]).flag() ||
+                a[0].call("affectsConfiguration", [s.s("vscode-blood.compilerFeatures")]).flag() { return restart(s) }
+            s.none()
+        },
+        "open" | "save" | "close" => document_event(s, action, a[0]),
+        "change" => {
+            if a[0].get("contentChanges").count() > 0 { return document_event(s, action, a[0].get("document")) }
+            s.none()
+        },
+        "provide" => provide_feature(s, a),
+        "calls" => calls(s, a[0], a[1], a[2]),
+        "route" => route(s, a[0], a[1]),
+        "request" => request(s, a[0], a[1]),
+        "response" => response(s, a[0], a[1]),
+        "workspaceSymbols" => workspace_symbols(s, a[0], a[1]),
+        "flattenSymbols" => a[0].call("flat", []).call("filter", [s.global().get("Boolean")]),
+        "initialized" => initialized(s, a[0], a[1]),
+        "stdout" => receive(s, a[0], a[1]),
+        "stderr" => { s.log(a[1].text().trim()); s.none() },
+        "processError" => quit_channel(s, a[0], a[1].get("message").text()),
+        "processClosed" => quit_channel(s, a[0], "Process exited"),
+        "cancel" => {
+            resolve(a[0], a[1], s.none())
+            notify(a[0], "$$/cancelRequest", s.obj().with("id", a[1]))
+            s.none()
+        },
         "markdown" => extend_markdown(s, a[0]),
         "highlight" => highlight(s, a[0], a[1], a[2], a[3]),
         "render" => render(s, a[0], a[1], a[2], a[3], a[4]),

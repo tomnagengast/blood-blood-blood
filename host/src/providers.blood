@@ -1,0 +1,142 @@
+namespace addon
+
+priv fn register_providers(s: V) needs { Node } {
+    let languages = s.code().get("languages")
+    let selector = s.obj().with("language", s.s("blood")).with("scheme", s.s("file"))
+    for name in ["Definition", "TypeDefinition", "Implementation", "Hover", "DocumentSymbol",
+        "Reference", "DocumentHighlight", "FoldingRange", "SelectionRange", "InlayHints", "CodeActions"] {
+        let method = match name {
+            "Reference" => "references", "DocumentHighlight" => "documentHighlight",
+            "DocumentSymbol" => "documentSymbol", "TypeDefinition" => "typeDefinition",
+            "FoldingRange" => "foldingRange", "SelectionRange" => "selectionRange",
+            "InlayHints" => "inlayHint", "CodeActions" => "codeAction",
+            _ => std.text.ascii_lower_str(name),
+        }
+        let handler = match name {
+            "Reference" => "provideReferences", "DocumentHighlight" => "provideDocumentHighlights",
+            "DocumentSymbol" => "provideDocumentSymbols", "FoldingRange" => "provideFoldingRanges",
+            "SelectionRange" => "provideSelectionRanges",
+            _ => "provide$name",
+        }
+        let provider = s.obj().with(handler, s.bind("provide", [s.s(method)]))
+        s.keep(languages.call("register${name}Provider", [selector, provider]))
+    }
+    let hierarchy = s.obj().with("prepareCallHierarchy", s.bind("provide", [s.s("prepareCallHierarchy")]))
+        .with("provideCallHierarchyIncomingCalls", s.bind("calls", [s.s("callHierarchy/incomingCalls")]))
+        .with("provideCallHierarchyOutgoingCalls", s.bind("calls", [s.s("callHierarchy/outgoingCalls")]))
+    s.keep(languages.call("registerCallHierarchyProvider", [selector, hierarchy]))
+    let rename = s.obj().with("prepareRename", s.bind("provide", [s.s("prepareRename")]))
+        .with("provideRenameEdits", s.bind("provide", [s.s("rename")]))
+    s.keep(languages.call("registerRenameProvider", [selector, rename]))
+    let complete = s.obj().with("provideCompletionItems", s.bind("provide", [s.s("completion")]))
+    s.keep(languages.call("registerCompletionItemProvider", [selector, complete, s.s(".")]))
+    let signature = s.obj().with("provideSignatureHelp", s.bind("provide", [s.s("signatureHelp")]))
+    s.keep(languages.call("registerSignatureHelpProvider", [selector, signature, s.s("("), s.s(",")]))
+    let legend = s.code().get("SemanticTokensLegend").make([
+        s.strings(["namespace", "type", "struct", "enum", "interface", "function", "method", "parameter", "variable",
+            "property", "enumMember", "typeParameter", "keyword", "string", "comment", "number", "operator"]),
+        s.strings(["declaration", "readonly"]),
+    ])
+    let semantic = s.obj().with("provideDocumentSemanticTokens", s.bind("provide", [s.s("semanticTokens/full")]))
+    s.keep(languages.call("registerDocumentSemanticTokensProvider", [selector, semantic, legend]))
+    let symbols = s.obj().with("provideWorkspaceSymbols", s.bind("workspaceSymbols", []))
+    s.keep(languages.call("registerWorkspaceSymbolProvider", [symbols]))
+}
+
+priv fn position_json(v: V) -> V needs { Node } {
+    v.obj().with("line", v.get("line")).with("character", v.get("character"))
+}
+
+priv fn range_json(v: V) -> V needs { Node } {
+    v.obj().with("start", position_json(v.get("start"))).with("end", position_json(v.get("end")))
+}
+
+priv fn workspace_symbols(s: V, query: V, token: V) -> V needs { Node } {
+    let projects = s.get("projects").values()
+    let jobs = s.list([])
+    for i in 0..projects.count() {
+        let p = projects.at(i)
+        let req = s.obj().with("name", s.s("workspace/symbol")).with("token", token)
+            .with("params", s.obj().with("query", query))
+        jobs.push(p.get("ready").get("promise").call("then", [s.bind("route", [req])]))
+    }
+    s.global().get("Promise").call("all", [jobs]).call("then", [s.bind("flattenSymbols", [])])
+}
+
+priv fn calls(s: V, name: V, item: V, token: V) -> V needs { Node } {
+    let p = s.project(item.get("uri"))
+    if !p.exists() { return s.none() }
+    let data = s.obj().with("name", item.get("name")).with("kind", s.n(item.get("kind").number() + 1))
+        .with("detail", item.get("detail")).with("uri", item.get("uri").uri_key())
+        .with("range", range_json(item.get("range"))).with("selectionRange", range_json(item.get("selectionRange")))
+    let req = s.obj().with("name", name).with("token", token).with("params", s.obj().with("item", data))
+    route(s, req, p)
+}
+
+priv fn provide_feature(s: V, a: [V]) -> V needs { Node } {
+    let name = a[0].text()
+    let doc = a[1]
+    let p = s.project(doc.get("uri"))
+    if !p.exists() { return s.none() }
+    let params = s.obj().with("textDocument", s.obj().with("uri", doc.get("uri").uri_key()))
+    let token = a[3]
+    match name {
+        "references" => {
+            params.set("context", s.obj().with("includeDeclaration", a[3].get("includeDeclaration")))
+            params.set("position", position_json(a[2]))
+            token = a[4]
+        },
+        "rename" => {
+            params.set("newName", a[3])
+            params.set("position", position_json(a[2]))
+            token = a[4]
+        },
+        "selectionRange" => {
+            let positions = s.list([])
+            for i in 0..a[2].count() { positions.push(position_json(a[2].at(i))) }
+            params.set("positions", positions)
+        },
+        "documentSymbol" | "semanticTokens/full" => { token = a[2] },
+        "foldingRange" => {},
+        "inlayHint" => { params.set("range", range_json(a[2])) },
+        "codeAction" => {
+            params.set("range", range_json(a[2]))
+            params.set("context", s.obj().with("diagnostics", a[3].get("diagnostics")))
+            token = a[4]
+        },
+        _ => { params.set("position", position_json(a[2])) },
+    }
+    let req = s.obj().with("name", a[0]).with("params", params).with("token", token)
+        .with("document", doc).with("version", doc.get("version"))
+    p.get("ready").get("promise").call("then", [s.bind("route", [req])])
+}
+
+priv fn route(s: V, req: V, p: V) -> V needs { Node } {
+    if !p.exists() || p.get("disposed").flag() { return s.none() }
+    let name = req.get("name").text()
+    let primary = name == "definition" || name == "hover" || name == "documentSymbol"
+    let worker = p.get("worker")
+    let ch = if primary || !worker.exists() { p.get("server") } else { worker }
+    if primary { req.set("fallback", worker) }
+    ch.get("ready").get("promise").call("then", [s.bind("request", [req])])
+}
+
+priv fn request(s: V, req: V, ch: V) -> V needs { Node } {
+    let name = req.get("name").text()
+    let method = if name == "workspace/symbol" || name.starts_with("callHierarchy/") { name.clone() } else { "textDocument/$name" }
+    rpc(s, ch, method, req.get("params"), req.get("token")).call("then", [s.bind("response", [req])])
+}
+
+priv fn response(s: V, req: V, result: V) -> V needs { Node } {
+    let doc = req.get("document")
+    if req.get("token").get("isCancellationRequested").flag() ||
+        (doc.exists() && !doc.get("version").same(req.get("version"))) { return s.none() }
+    let name = req.get("name").text()
+    let fallback = req.get("fallback")
+    if fallback.exists() && (!result.exists() || (result.is_list() && result.count() == 0)) {
+        req.set("fallback", s.none())
+        return request(s, req, fallback)
+    }
+    if !result.exists() { return s.none() }
+    convert(s, name, result)
+}
