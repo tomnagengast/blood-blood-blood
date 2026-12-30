@@ -42,10 +42,10 @@ priv fn append_test_output(run: V, item: V, text: str) needs { Node } {
     let _ = run.call("appendOutput", [run.s(clean), run.none(), item])
 }
 
-priv fn trace_output(observation: V) -> str needs { Node } {
+priv fn trace_output(name: str, observation: V) -> str needs { Node } {
     let history = observation.get("history")
     let frames = observation.get("frames")
-    let text = "VM trace · ${history.count()} of ${observation.get("events").number()} events\n"
+    let text = "VM trace · $name · ${history.count()} of ${observation.get("events").json()} events\n"
     for i in 0..history.count() {
         let event = history.at(i)
         let kind = event.get("kind")
@@ -65,6 +65,32 @@ priv fn trace_output(observation: V) -> str needs { Node } {
     text
 }
 
+priv fn report_case(p: V, job: V, item: V, observation: V) -> str needs { Node } {
+    let run = job.get("run")
+    let original = observation.get("original").text()
+    let token = observation.get("reduced").text()
+    if token.is_empty() { token = original.clone() }
+    if token.is_empty() {
+        token = job.get("testCase").text()
+        if token.is_empty() { return "" }
+        if !token.starts_with("bt1_") {
+            let seed = "Seed $token"
+            append_test_output(run, item, seed)
+            return seed
+        }
+    } else {
+        let _ = p.get("testReplays").call("set", [item.get("id"), p.s(token)])
+    }
+    let input = bloodcode.replay_summary(token)
+    if token != original && !original.is_empty() {
+        append_test_output(run, item, "Original · ${bloodcode.replay_summary(original)}\nReduced · $input")
+    } else {
+        append_test_output(run, item, input)
+    }
+    append_test_output(run, item, "Replay token · $token")
+    input
+}
+
 priv fn report_test(s: V, p: V, job: V, item: V, choice: V, refusal: str, error: str) needs { Node } {
     let run = job.get("run")
     let observation = choice.get("observation")
@@ -74,20 +100,20 @@ priv fn report_test(s: V, p: V, job: V, item: V, choice: V, refusal: str, error:
         append_test_output(run, item, "${choice.get("reason").text()} · depth ${choice.get("depth").number()} from $files")
     }
     for stream in ["stdout", "stderr"] { append_test_output(run, item, observation.get(stream).text()) }
-    if mode == "trace" && observation.exists() { append_test_output(run, item, trace_output(observation)) }
+    if mode == "trace" && observation.exists() { append_test_output(run, item, trace_output(item.get("id").text(), observation)) }
     if (mode == "seed" || mode == "fuzz") && observation.exists() {
-        append_test_output(run, item, "Cases tried · ${observation.get("ran").json()}")
+        let stats = "Cases tried · ${observation.get("ran").json()}"
+        if mode == "fuzz" {
+            stats.push("    Edges · ${observation.get("edges").json()}    Corpus size · ${observation.get("corpus").json()}")
+            if observation.get("budget_reached").flag() { stats.push(" · Time budget reached") }
+        }
+        append_test_output(run, item, stats)
     }
+    let input = report_case(p, job, item, observation)
     let stop = observation.get("stop").text()
     if stop == "Complete" { let _ = run.call("passed", [item]); return }
     if stop == "Skipped" { let _ = run.call("skipped", [item]); return }
 
-    let token = observation.get("reduced").text()
-    if token.is_empty() { token = observation.get("original").text() }
-    if token.starts_with("bt1_") {
-        let _ = p.get("testReplays").call("set", [item.get("id"), s.s(token)])
-        append_test_output(run, item, "Replay token · $token")
-    }
     append_test_output(run, item, observation.get("rerun").text())
     let detail = observation.get("detail").text().trim()
     if detail.is_empty() { detail = choice.get("refusal").text() }
@@ -95,7 +121,9 @@ priv fn report_test(s: V, p: V, job: V, item: V, choice: V, refusal: str, error:
     if detail.is_empty() { detail = stop.clone() }
     if detail.is_empty() { detail = error.clone() }
     let verdict = if stop == "Failed" { "failed" } else { "errored" }
-    let _ = run.call(verdict, [item, test_message(s, p, item, detail)])
+    let message = test_message(s, p, item, detail)
+    if !input.is_empty() { message.set("message", s.s("$detail\n$input")) }
+    let _ = run.call(verdict, [item, message])
 }
 
 priv fn by_test_name(rows: V) -> V needs { Node } {

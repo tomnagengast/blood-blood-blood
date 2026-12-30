@@ -27,10 +27,28 @@ pub fn test_input_error(mode: str, value: str, name: str) -> str {
         return "Enter a candidate count such as 250 or a time budget such as 5s."
     }
     if mode == "trace" && (value.is_empty() || integer(value)) { return "" }
-    if (mode == "replay" || mode == "trace") && !value.starts_with("bt1_${name.len()}_${name}_") {
+    if mode == "replay" || mode == "trace" {
+        let decoded: Option<std.tape.Replay> = try std.tape.decode_token(value)
+        if decoded is .Some(replay) && replay.suite == name { return "" }
         return "Enter a Blood bt1_ replay token for $name."
     }
     ""
+}
+
+/// The token preserves all 64 seed bits, even when the JSON number was rounded by Node.
+pub fn replay_summary(token: str) -> str {
+    let replay = std.tape.decode_token(token) ?? return ""
+    let text = "Seed ${replay.seed}"
+    let count = replay.draws.len()
+    if count == 0 { return text }
+    text.push(" · Draws [")
+    for i in 0..count {
+        if i == 12 { text.push(", … ${count - i} more"); break }
+        if i > 0 { text.push(", ") }
+        text.push("${replay.draws[i]}")
+    }
+    text.push("]")
+    text
 }
 
 pub fn test_arguments(mode: str, value: str, names: [str], paths: [str]) -> Vec<str> {
@@ -132,10 +150,14 @@ pub fn test_diff(detail: str, source: str) -> Option<TestDiff> {
     .Some(TestDiff { expected: result.after, actual: result.before })
 }
 
-test "trace a replay token containing spaces as one argument" {
-    let token = "bt1_21_lens.math.seed metric_3"
-    let expected: Vec<str> = ["test", "--json", "--trace", "bt1_21_lens.math.seed metric_3"]
-    assert test_arguments("trace", token, ["lens.math.seed metric"], []) == expected
+test "trace a replay token with a Unicode name and display its full seed and tape" {
+    let token = "bt1_24_sample.tape failure 🩸_18446744073709551615_5_z2"
+    let name = "sample.tape failure 🩸"
+    let expected: Vec<str> = ["test", "--json", "--trace", token.clone()]
+    assert test_input_error("trace", token, name) == ""
+    assert test_arguments("trace", token, [name.clone()], []) == expected
+    assert replay_summary(token) == "Seed 18446744073709551615 · Draws [5, 0, 0]"
+    assert test_input_error("replay", "bt1_24_sample.tape failure 🩸_3_z1", name) == "Enter a Blood bt1_ replay token for sample.tape failure 🩸."
 }
 
 test "target the named test when updating a snapshot" {

@@ -134,12 +134,15 @@ priv fn test_input(s: V, p: V, job: V, answer: V) needs { Node } {
     if job.get("done").flag() { return }
     if !answer.exists() { finish_test_job(s, p, job); return }
     let value = answer.text().trim()
-    let error = bloodcode.test_input_error(job.get("mode").text(), value, job.get("single").text())
+    let mode = job.get("mode").text()
+    let error = bloodcode.test_input_error(mode, value, job.get("single").text())
     if !error.is_empty() {
         let _ = s.error(error)
         finish_test_job(s, p, job)
         return
     }
+    // Passing traces and replays omit the seed and token from the observation.
+    if mode == "trace" || mode == "replay" { job.set("testCase", s.s(value)) }
     execute_tests(s, p, job, value)
 }
 
