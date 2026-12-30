@@ -57,6 +57,12 @@
           "scope": "machine",
           "default": "",
           "description": "Absolute path to lldb-dap on the workspace host. Leave empty for automatic detection."
+        },
+        "vscode-blood.affectedTestsOnSave": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "description": "In continuous runs, rerun only the selected tests that reach a saved Blood file. Saving a manifest reruns the entire selection."
         }
       }
     },
@@ -244,6 +250,12 @@
         "icon": "$(new-folder)",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "vscode-blood.updateExpectation",
+        "title": "Update Expectation…",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
       }
     ],
     "taskDefinitions": [
@@ -382,6 +394,24 @@
           "command": "vscode-blood.testImpact",
           "when": "editorLangId == blood && isWorkspaceTrusted && config.vscode-blood.compilerFeatures != off",
           "group": "blood@3"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "vscode-blood.updateExpectation",
+          "when": "false"
+        }
+      ],
+      "testing/message/content": [
+        {
+          "command": "vscode-blood.updateExpectation",
+          "when": "testMessage == blood.expect && !testResultOutdated && isWorkspaceTrusted"
+        }
+      ],
+      "testing/message/context": [
+        {
+          "command": "vscode-blood.updateExpectation",
+          "when": "testMessage == blood.expect && !testResultOutdated && isWorkspaceTrusted"
         }
       ]
     }

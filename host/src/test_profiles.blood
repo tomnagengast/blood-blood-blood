@@ -31,10 +31,33 @@ priv fn stop_watching(s: V, p: V, watcher: V) needs { Node } {
 }
 
 priv fn rerun_tests(s: V, p: V, watcher: V) needs { Node } {
-    cancel_test_job(s, p, watcher.get("job"))
+    let previous = watcher.get("job")
     let token = watcher.get("token")
+    let paths = p.get("testChanges").values()
+    let config = s.config(p.get("folder").get("uri"))
+    let mode = "run"
+    if previous.exists() && paths.count() != 0 && config.call("get", [s.s("affectedTestsOnSave")]).flag() {
+        // A second save can supersede a run already in flight. Keep both sets of files.
+        let pending = previous.get("paths")
+        if !previous.get("done").flag() {
+            for i in 0..pending.count() {
+                if !paths.call("includes", [pending.at(i)]).flag() { paths.push(pending.at(i)) }
+            }
+        }
+        mode = "impact"
+        for i in 0..paths.count() {
+            let file = std.path.file_name(paths.at(i).text()) ?? ""
+            if file == "package.blood" || file == "workspace.blood" { mode = "run" }
+        }
+    }
+    cancel_test_job(s, p, previous)
     if !token.get("isCancellationRequested").flag() {
-        watcher.set("job", start_test_run(s, p, "run", watcher.get("request"), token, ""))
+        // VS Code uses request identity to group tasks into a single test result.
+        let selection = watcher.get("request")
+        let request = s.code().get("TestRunRequest").make([
+            selection.get("include"), selection.get("exclude"), selection.get("profile"), s.b(true), s.b(true),
+        ])
+        watcher.set("job", start_test_run(s, p, mode, request, token, paths))
     }
 }
 
@@ -47,27 +70,28 @@ priv fn request_tests(s: V, p: V, mode: str, request: V, token: V) -> V needs { 
         rerun_tests(s, p, watcher)
         return s.none()
     }
-    let job = start_test_run(s, p, mode, request, token, "")
+    let job = start_test_run(s, p, mode, request, token, s.none())
     job.get("deferred").get("promise")
 }
 
-priv fn start_test_run(s: V, p: V, mode: str, request: V, token: V, path: str) -> V needs { Node } {
+priv fn start_test_run(s: V, p: V, mode: str, request: V, token: V, paths: V) -> V needs { Node } {
     let job = test_job(s, p, mode, token)
     let run = p.get("testController").call("createTestRun", [request])
     job.set("run", run)
     job.set("runCancel", run.get("token").call("onCancellationRequested", [s.bind("test.cancel", [p, job])]))
-    if mode == "impact" {
-        job.set("path", s.s(path))
-        execute_tests(s, p, job, path)
-        return job
-    }
+    job.set("paths", paths)
+    job.set("continuous", request.get("continuous"))
     let selected = selected_tests(s, p, request)
     job.set("selected", selected)
     job.set("all", s.b(!request.get("include").exists() && request.get("exclude").count() == 0))
     let count = selected.get("size").number()
     if count == 0 {
+        if mode == "impact" && !request.get("continuous").flag() {
+            let _ = s.window().call("showInformationMessage", [s.s("No tests reach this file.")])
+        }
         finish_test_job(s, p, job)
-    } else if mode == "run" {
+    } else if mode == "run" || mode == "impact" || mode == "checkUpdate" {
+        if mode == "checkUpdate" { p.set("testUpdate", job) }
         execute_tests(s, p, job, "")
     } else if mode == "replay" || mode == "trace" {
         let names = s.global().get("Array").call("from", [selected.call("keys", [])])
@@ -117,4 +141,29 @@ priv fn test_input(s: V, p: V, job: V, answer: V) needs { Node } {
         return
     }
     execute_tests(s, p, job, value)
+}
+
+priv fn update_expectation(s: V, context: V) -> V needs { Node } {
+    let item = context.get("test")
+    let p = s.project(item.get("uri"))
+    if !enabled(s) || context.get("message").get("contextValue").text() != "blood.expect" { return s.none() }
+    if !item.exists() || !p.get("testItems").call("get", [item.get("id")]).same(item) {
+        return s.error("Run the test again before updating its expectation.")
+    }
+    let prompt = s.s("Update the expectation in ${item.get("id").text()}?")
+    let detail = s.s("Blood will run this test with --update, write its failing std.test.expect snapshot to disk and rerun the test to verify it.")
+    let options = s.obj().with("modal", s.b(true)).with("detail", detail)
+    s.window().call("showWarningMessage", [prompt, options, s.s("Update Expectation")])
+        .call("then", [s.bind("test.confirm", [p, item])])
+}
+
+priv fn confirm_expectation(s: V, p: V, item: V, answer: V) -> V needs { Node } {
+    if answer.text() != "Update Expectation" || !enabled(s) || p.get("disposed").flag() { return s.none() }
+    if p.get("testUpdate").exists() { return s.error("An expectation update is already running.") }
+    if !p.get("testItems").call("get", [item.get("id")]).same(item) || !project_saved(s, p) {
+        return s.error("Save the project files and rerun this test before updating its expectation.")
+    }
+    let request = s.code().get("TestRunRequest").make([s.list([item])])
+    let job = start_test_run(s, p, "checkUpdate", request, s.none(), s.none())
+    job.get("deferred").get("promise")
 }

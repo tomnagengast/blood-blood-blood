@@ -15,13 +15,23 @@ priv fn test_error(report: V, stderr: str, message: str) -> str needs { Node } {
 priv fn test_message(s: V, p: V, item: V, detail: str) -> V needs { Node } {
     let message = s.code().get("TestMessage").make([s.s(detail)])
     let location = s.code().get("Location")
+    let source = ""
     if bloodcode.test_location(detail) is .Some(point) {
         let uri = s.code().get("Uri").call("joinPath", [p.get("folder").get("uri"), s.s(point.path)])
         let position = s.code().get("Position").make([s.n(point.line), s.n(0)])
         message.set("location", location.make([uri, position]))
+        let doc = p.get("opened").call("get", [uri.uri_key()])
+        if !doc.get("isDirty").flag() && point.line < doc.get("lineCount").number() {
+            source = doc.call("lineAt", [s.n(point.line)]).get("text").text()
+        }
     } else if item.get("range").exists() {
         message.set("location", location.make([item.get("uri"), item.get("range")]))
     }
+    if bloodcode.test_diff(detail, source) is .Some(diff) {
+        message.set("expectedOutput", s.s(diff.expected))
+        message.set("actualOutput", s.s(diff.actual))
+    }
+    if bloodcode.test_expectation(detail) { message.set("contextValue", s.s("blood.expect")) }
     message
 }
 
@@ -60,7 +70,8 @@ priv fn report_test(s: V, p: V, job: V, item: V, choice: V, refusal: str, error:
     let observation = choice.get("observation")
     let mode = job.get("mode").text()
     if mode == "impact" {
-        append_test_output(run, item, "${choice.get("reason").text()} · depth ${choice.get("depth").number()} from ${job.get("path").text()}")
+        let files = job.get("paths").call("join", [s.s(", ")]).text()
+        append_test_output(run, item, "${choice.get("reason").text()} · depth ${choice.get("depth").number()} from $files")
     }
     for stream in ["stdout", "stderr"] { append_test_output(run, item, observation.get(stream).text()) }
     if mode == "trace" && observation.exists() { append_test_output(run, item, trace_output(observation)) }
@@ -105,13 +116,15 @@ priv fn report_tests(s: V, p: V, job: V, report: V, error: str) needs { Node } {
         if choices.count() == 0 {
             let text = if report.get("ok").flag() || error == "no matching tests" { "No tests reach this file." } else { error.clone() }
             append_test_output(run, s.none(), text)
-            let _ = s.window().call("showInformationMessage", [s.s(text)])
+            if !job.get("continuous").flag() {
+                let _ = s.window().call("showInformationMessage", [s.s(text)])
+            }
             return
         }
         for i in 0..choices.count() {
             let choice = choices.at(i)
             let name = choice.get("name")
-            let item = p.get("testItems").call("get", [name])
+            let item = job.get("selected").call("get", [name])
             if !item.exists() { continue }
             let _ = run.call("started", [item])
             report_test(s, p, job, item, choice, refusals.call("get", [name]).get("why").text(), error)

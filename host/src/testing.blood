@@ -10,6 +10,7 @@ priv fn create_tests(s: V, p: V) needs { Node } {
     p.set("testItems", s.map())
     p.set("testJobs", s.map())
     p.set("testWatchers", s.map())
+    p.set("testChanges", s.map())
     p.set("testReplays", s.map())
     controller.set("resolveHandler", s.bind("test.resolve", [p]))
     controller.set("refreshHandler", s.bind("test.refresh", [p]))
@@ -48,6 +49,14 @@ priv fn test_document(s: V, p: V, doc: V, saved: bool) needs { Node } {
     let folder = s.workspace().call("getWorkspaceFolder", [doc.get("uri")])
     if !folder.get("uri").call("toString", []).same(p.get("folder").get("uri").call("toString", [])) { return }
     if saved {
+        let path = s.s(test_path(s, doc))
+        let file = p.get("testController").get("items").call("get", [path])
+        if file.exists() { let _ = p.get("testController").call("invalidateTestResults", [file]) }
+        if p.get("testWatchers").get("size").number() > 0 {
+            let _ = p.get("testChanges").call("set", [path, path])
+        }
+        let discovery = p.get("testDiscovery")
+        if discovery.get("saved").flag() { cancel_test_job(s, p, discovery) }
         let _ = s.global().call("clearTimeout", [p.get("testTimer")])
         p.set("testTimer", s.global().call("setTimeout", [s.bind("test.saved", [p]), s.n(180)]))
     } else {
@@ -139,6 +148,7 @@ priv fn finish_test_job(s: V, p: V, job: V) needs { Node } {
     let _ = job.get("run").call("end", [])
     let _ = p.get("testJobs").call("delete", [job])
     if p.get("testDiscovery").same(job) { p.set("testDiscovery", s.none()) }
+    if p.get("testUpdate").same(job) { p.set("testUpdate", s.none()) }
     let _ = job.get("deferred").get("resolve").invoke(s.none(), [])
 }
 
@@ -157,17 +167,22 @@ priv fn execute_tests(s: V, p: V, job: V, value: str) needs { Node } {
     let mode = job.get("mode").text()
     let names = Vec.new<str>()
     let run = job.get("run")
-    if run.exists() && mode != "impact" {
+    if run.exists() {
         let items = job.get("selected").values()
         if items.count() == 0 { finish_test_job(s, p, job); return }
+        let filter = !job.get("all").flag() || mode == "trace"
+        let start = mode != "impact" && !job.get("started").flag()
         for i in 0..items.count() {
             let item = items.at(i)
-            names.push(item.get("id").text())
-            let _ = run.call("started", [item])
+            if filter { names.push(item.get("id").text()) }
+            if start { let _ = run.call("started", [item]) }
         }
-        job.set("started", s.b(true))
+        if start { job.set("started", s.b(true)) }
     }
-    let args = bloodcode.test_arguments(mode, value, names, job.get("all").flag())
+    let paths = job.get("paths")
+    let files = Vec.new<str>()
+    for i in 0..paths.count() { files.push(paths.at(i).text()) }
+    let args = bloodcode.test_arguments(mode, value, names, files)
     let options = s.obj().with("cwd", p.get("cwd")).with("windowsHide", s.b(true))
         .with("maxBuffer", s.n(32 * 1024 * 1024)).with("encoding", s.s("utf8"))
     let child = s.builtin("child_process").call("execFile", [
@@ -203,7 +218,8 @@ priv fn test_done(s: V, a: [V]) needs { Node } {
     if job.get("done").flag() { return }
     let report = s.parse(a[3].text())
     let error = test_error(report, a[4].text(), a[2].get("message").text())
-    if job.get("mode").text() == "discover" {
+    let mode = job.get("mode").text()
+    if mode == "discover" {
         let empty = report.get("listing").flag() && report.get("choices").count() == 0 && error == "no matching tests"
         if report.get("choices").is_list() && (report.get("ok").flag() || empty) {
             reconcile_tests(s, p, report.get("choices"))
@@ -211,12 +227,35 @@ priv fn test_done(s: V, a: [V]) needs { Node } {
             if job.get("saved").flag() {
                 let watchers = p.get("testWatchers").values()
                 for i in 0..watchers.count() { rerun_tests(s, p, watchers.at(i)) }
+                let _ = p.get("testChanges").call("clear", [])
             }
         } else if job.get("saved").flag() {
             s.log("Test discovery failed. $error")
         } else {
             let _ = s.error("Test discovery failed. $error")
         }
+    } else if mode == "checkUpdate" {
+        let item = job.get("selected").values().at(0)
+        let choices = report.get("choices")
+        let target = choices.at(0)
+        if report.get("ok").flag() && report.get("listing").flag() && choices.count() == 1
+            && job.get("selected").get("size").number() == 1
+            && target.get("name").same(item.get("id"))
+            && target.get("path").same(item.get("parent").get("id"))
+            && enabled(s) && project_saved(s, p) {
+            job.set("mode", s.s("update"))
+            execute_tests(s, p, job, "")
+            return
+        }
+        let text = "Could not confirm this test in the saved project. Save the files and run it again."
+        let _ = job.get("run").call("errored", [item, test_message(s, p, item, text)])
+    } else if mode == "update" && report.get("expect_notes").count() > 0 {
+        // --update reports the failure that prompted the edit. Recheck the saved snapshot.
+        let notes = report.get("expect_notes").call("join", [s.s("\n")])
+        append_test_output(job.get("run"), job.get("selected").values().at(0), notes.text())
+        job.set("mode", s.s("run"))
+        execute_tests(s, p, job, "")
+        return
     } else {
         report_tests(s, p, job, report, error)
     }
@@ -225,6 +264,8 @@ priv fn test_done(s: V, a: [V]) needs { Node } {
 
 priv fn test_dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
     match action {
+        "test.update" => return update_expectation(s, a[0]),
+        "test.confirm" => return confirm_expectation(s, a[0], a[1], a[2]),
         "test.resolve" => { if !a[1].exists() { return refresh_tests(s, a[0], s.none(), false) } }
         "test.refresh" => return refresh_tests(s, a[0], a[1], false),
         "test.saved" => return refresh_tests(s, a[0], s.none(), true),
@@ -243,7 +284,7 @@ priv fn test_dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
         "test.impact" => {
             if a[1].get("ready").flag() && a[0].get("testController").exists() {
                 let request = s.code().get("TestRunRequest").make([])
-                let job = start_test_run(s, a[0], "impact", request, s.none(), a[2].text())
+                let job = start_test_run(s, a[0], "impact", request, s.none(), s.list([a[2]]))
                 return job.get("deferred").get("promise")
             }
         }

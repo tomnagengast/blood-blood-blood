@@ -16,15 +16,6 @@ priv fn rewrite_current(s: V, p: V) -> bool needs { Node } {
     !p.get("disposed").flag() && enabled(s) && s.project(p.get("folder").get("uri")).same(p)
 }
 
-priv fn rewrite_clean(s: V, p: V) -> bool needs { Node } {
-    let docs = s.workspace().get("textDocuments")
-    for i in 0..docs.count() {
-        let doc = docs.at(i)
-        if doc.get("isDirty").flag() && s.project(doc.get("uri")).same(p) { return false }
-    }
-    true
-}
-
 priv fn rewrite_done(s: V, job: V) -> V needs { Node } {
     let p = job.get("project")
     if p.get("rewrite").same(job) { p.set("rewrite", s.none()) }
@@ -52,7 +43,7 @@ priv fn rewrite_next(s: V, job: V, result: V, action: str) -> V needs { Node } {
 priv fn rewrite_run(s: V, job: V, phase: str) -> V needs { Node } {
     let p = job.get("project")
     if !rewrite_current(s, p) { return rewrite_done(s, job) }
-    if phase != "list" && !rewrite_clean(s, p) {
+    if phase != "list" && !project_saved(s, p) {
         return rewrite_error(s, job, "Save the project's open changes before running a compiler rewrite.")
     }
     let args = s.strings(["rewrite"])

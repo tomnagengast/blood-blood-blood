@@ -29,6 +29,7 @@ priv fn activate(s: V, context: V) -> V needs { Node } {
     s.set("output", s.window().call("createOutputChannel", [s.s("Blood")]))
     s.keep(s.get("output"))
     register_providers(s)
+    s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.updateExpectation"), s.bind("test.update", [])]))
     watch_projects(s)
     register_ai(s)
     register_tools(s)

@@ -34,6 +34,15 @@ priv fn manifest(s: V, cwd: V) -> bool needs { Node } {
     false
 }
 
+priv fn project_saved(s: V, p: V) -> bool needs { Node } {
+    let docs = s.workspace().get("textDocuments")
+    for i in 0..docs.count() {
+        let doc = docs.at(i)
+        if doc.get("isDirty").flag() && s.project(doc.get("uri")).same(p) { return false }
+    }
+    true
+}
+
 priv fn start_folder(s: V, folder: V) -> V needs { Node } {
     let uri = folder.get("uri")
     if uri.get("scheme").text() != "file" { return s.none() }

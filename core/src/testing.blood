@@ -33,11 +33,17 @@ pub fn test_input_error(mode: str, value: str, name: str) -> str {
     ""
 }
 
-pub fn test_arguments(mode: str, value: str, names: [str], all: bool) -> Vec<str> {
+pub fn test_arguments(mode: str, value: str, names: [str], paths: [str]) -> Vec<str> {
     let args: Vec<str> = ["test", "--json"]
     match mode {
         "discover" => { args.push("--list"); args.push("--offline"); return args }
-        "impact" => { args.push("--all-reaching"); args.push("./$value"); return args }
+        "impact" => {
+            args.push("--all-reaching")
+            for path in paths { args.push("./$path") }
+        }
+        "checkUpdate" | "update" => {
+            args.push(if mode == "update" && names.len() == 1 { "--update" } else { "--list" })
+        }
         "replay" => { args.push("--replay"); args.push(value.clone()); return args }
         "trace" => {
             args.push("--trace")
@@ -53,7 +59,9 @@ pub fn test_arguments(mode: str, value: str, names: [str], all: bool) -> Vec<str
         "fuzz" => { args.push("--fuzz"); args.push(value.clone()) }
         _ => ()
     }
-    if !all {
+    if !names.is_empty() {
+        // --exact also accepts suffixes. A positional target distinguishes app.title from sub.app.title.
+        if names.len() == 1 && mode != "impact" { args.push(names[0].clone()) }
         args.push("--exact")
         for name in names { args.push("-k"); args.push(name.clone()) }
     }
@@ -68,22 +76,76 @@ pub struct TestLocation {
 /// Native assertions report the source as `(path:line)`. VS Code indexes from zero.
 pub fn test_location(detail: str) -> Option<TestLocation> {
     let first = detail.split_once("\n") ?? std.text.Pair { before: detail.clone(), after: "" }
-    let line = first.before.trim().strip_suffix(")") ?? return .None
-    let ref = line.rsplit_once(" (") ?? return .None
-    let point = ref.after.rsplit_once(":") ?? return .None
+    let location = if first.before.starts_with("blood failure: assert failed in std.") {
+        // std.test.expect calls assert_eq_str inside std/asserts.blood.
+        // Only a multiline snapshot reports the caller's own location.
+        let diff = first.after.strip_prefix("expect mismatch at ") ?? return .None
+        (diff.split_once(":\n") ?? return .None).before
+    } else {
+        let line = first.before.trim().strip_suffix(")") ?? return .None
+        (line.rsplit_once(" (") ?? return .None).after
+    }
+    let point = location.rsplit_once(":") ?? return .None
     if !point.before.ends_with(".blood") && !point.before.ends_with(".🩸") { return .None }
     let n = std.num.parse_u64(point.after) ?? return .None
     if n == 0 || n > 2_147_483_647 { return .None }
     .Some(TestLocation { path: point.before, line: n - 1 })
 }
 
+pub fn test_expectation(detail: str) -> bool {
+    if !detail.starts_with("blood failure: assert failed in std.test.assert_eq_str (") { return false }
+    let body = (detail.split_once("\n") ?? return false).after
+    body.starts_with("expect mismatch at ") || (body.starts_with("\"expect: ") && body.contains("\" != \"expect: "))
+}
+
+pub struct TestDiff {
+    pub expected: str
+    pub actual: str
+}
+
+/// Native equality failures print left != right. Only label a side as
+/// expected when the helper defines the order or one side is a literal.
+pub fn test_diff(detail: str, source: str) -> Option<TestDiff> {
+    let failure = detail.split_once("\n") ?? return .None
+    let body = failure.after.trim()
+    if body.contains("\n") { return .None }
+    if failure.before.starts_with("blood failure: assert failed in std.test.assert_eq_str (") {
+        let quoted = body.strip_prefix("\"") ?? return .None
+        let pair = (quoted.strip_suffix("\"") ?? return .None).split_once("\" != \"") ?? return .None
+        if pair.after.contains("\" != \"") { return .None }
+        if test_expectation(detail) {
+            return .Some(TestDiff {
+                expected: pair.after.strip_prefix("expect: ") ?? return .None,
+                actual: pair.before.strip_prefix("expect: ") ?? return .None,
+            })
+        }
+        return .Some(TestDiff { expected: pair.after, actual: pair.before })
+    }
+    let expr = source.trim().strip_prefix("assert ") ?? return .None
+    let operands = expr.split_once("==") ?? return .None
+    let result = body.split_once(" != ") ?? return .None
+    if result.after.contains(" != ") || operands.after.contains("==") { return .None }
+    let left = operands.before.trim() == result.before
+    let right = operands.after.trim() == result.after
+    if left == right { return .None }
+    if left { return .Some(TestDiff { expected: result.before, actual: result.after }) }
+    .Some(TestDiff { expected: result.after, actual: result.before })
+}
+
 test "trace a replay token containing spaces as one argument" {
     let token = "bt1_21_lens.math.seed metric_3"
     let expected: Vec<str> = ["test", "--json", "--trace", "bt1_21_lens.math.seed metric_3"]
-    assert test_arguments("trace", token, ["lens.math.seed metric"], false) == expected
+    assert test_arguments("trace", token, ["lens.math.seed metric"], []) == expected
 }
 
-test "locate an assertion in a Unicode source file with spaces" {
+test "target the named test when updating a snapshot" {
+    let command: Vec<str> = ["test", "--json", "--update", "app.title", "--exact", "-k", "app.title"]
+    assert test_arguments("update", "", ["app.title"], []) == command
+}
+
+test "locate and compare a failed assertion in a Unicode source file with spaces" {
     let failure = "blood failure: assert failed in lens:lens.doubles (src/my tests.🩸:4)\n6 != 8\n"
     assert test_location(failure) is .Some(point) && point.path == "src/my tests.🩸" && point.line == 3
+    assert test_diff(failure, "assert double(3) == 8") is .Some(d) && d.expected == "8" && d.actual == "6"
+    assert test_diff(failure, "assert 6 == double(4)") is .Some(d) && d.expected == "6" && d.actual == "8"
 }
