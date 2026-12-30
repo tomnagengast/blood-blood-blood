@@ -2,54 +2,68 @@
 
 Blood language support for VS Code, written in Blood, for those who love Blood.
 
-The Markdown highlighter runs Blood compiled to WebAssembly. A JavaScript adapter connects VS Code to the Blood compiler and its language server.
+Open a `.blood` or `.🩸` file. Type `std.text.` to explore the standard library, press **F12** to jump to a definition, or run a test from the gutter. The editor, incremental Tree-sitter parser, Markdown highlighter and optional AI tools all run as native Blood code.
 
-Open a folder containing a Blood project and edit a `.blood` file. The extension uses Blood’s official TextMate grammar and editing rules for syntax highlighting, indentation, comments and bracket pairs.
+![VS Code showing three passing tests in tempo.🩸, parameter hints and a highlighted Markdown preview](docs/tempo.png)
 
-## Compiler support
+## Get started
 
-In a trusted workspace, opening a Blood file starts `blood lsp --stdio` for its folder. Try F12 on a function call, hover over a name, search the outline or workspace symbols, or edit a name to see compiler diagnostics before saving. These features depend on the installed compiler. This extension does not provide a debugger.
+1. Install [Blood 0.0.28 or newer](https://github.com/anomalyco/blood/releases) on the machine running the workspace. Check it with `blood --version`.
+2. Install **Blood Blood Blood** (`tomnagengast.blood-blood-blood`) in VS Code 1.105 or newer. With Remote SSH, install the extension and compiler on the remote host.
+3. Open the folder containing `package.blood` or `workspace.blood`. Trust the folder if you know its contents. To start from scratch, run **Blood: Create Project…** and pick an application, library or workspace.
 
-Install [Blood](https://github.com/anomalyco/blood/releases/tag/v0.0.28) on the machine hosting the workspace. The extension checks `vscode-blood.compilerPath`, then `BLOOD_COMPILER`, the standard installation under `~/.blood/bin`, and PATH. Use **Blood: Restart Language Server** after updating the compiler.
+Version 0.3.0 is an alpha for **Apple Silicon on macOS 15+** and **Linux x64 or ARM64 with glibc 2.34+ and libatomic**. Syntax coloring, snippets and Markdown highlighting work without the compiler, including in Restricted Mode.
 
-If LegacyCodeHQ Blood is enabled, it retains control of compiler features by default. To try this extension’s native integration, disable LegacyCodeHQ for the workspace and reload. Set `vscode-blood.compilerFeatures` to `off` for syntax and preview support alone.
+To try the screenshot, open [examples/tempo](https://github.com/tomnagengast/vscode-blood/tree/main/examples/tempo) as a folder. Press **F12** on `bpm` in `src/main.blood` to jump into `src/tempo.🩸`. Run all three tests, then use **Blood: Run Project** to print `120 BPM`.
 
-## Project tools
+## Edit and navigate
 
-- Type `std.text.` or a project namespace followed by a dot. Suggestions show public names, signatures and documentation from `blood map`. These are namespace completions, without type inference for local variables.
-- Place the cursor on a symbol and run **Blood: Find Direct Callers**. Pick a caller to open its declaration. The compiler resolves names through `blood show --callers`.
-- Run **Blood: Check Project**, **Lint Project**, **Build Project** or **Run Project** from the Command Palette. Click a lint finding in Problems to open its source line. Tasks run in the active editor’s workspace folder. Save edits first since CLI commands read files from disk.
+The compiler's language server checks unsaved changes and supplies hover information, definitions and the outline. The extension indexes each workspace folder and uses Blood's [Tree-sitter runtime](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/tree_sitter) to update the syntax tree as you type.
 
-## Test Explorer
+- Explore signatures, member completions, inlay hints, semantic colors and quick fixes for misspelled names.
+- Find references, implementations and type definitions. Use **Show Call Hierarchy** to follow calls in either direction. **Blood: Find Direct Callers** queries the compiler about saved code.
+- Use **Expand Selection**, fold a block, or run **Blood: Inspect Syntax at Cursor** to select a node from the current parse tree.
+- Press **F2** to rename a symbol across files. Review the edit preview for ambiguous names or complex receiver types. The alpha index can miss references.
 
-Open the folder containing `package.blood` or `workspace.blood`. The Testing view groups saved tests by source file using `blood test --list --json`. Run the whole project, a file or one test from its gutter icon. Save changes before running. Discovery refreshes on save, and **Test: Refresh Tests** picks up external changes.
+## Run, test and debug
 
-The extension reports failures and compiler output in Test Results. Click an assertion location to jump to the failing line. Cancel a running selection from the Testing toolbar.
+Save your changes before running compiler commands. **Blood: Check Project**, **Lint Project**, **Build Project**, **Run Project**, **Run Benchmarks** and **Profile Project** run in the active file's workspace folder. Click a lint finding in Problems to jump to its source.
 
-## Markdown preview
+The **Testing** view groups tests by file. Run a single test, a file or the project. Enable continuous runs to rerun your selection on save. **Blood: Run Tests Reaching Active File** asks the compiler which tests reach that file and runs them.
 
-Install the VSIX with **Extensions: Install from VSIX**. In a Remote SSH window, install it on the SSH host. Open a Markdown file containing a fenced block labeled `blood` and run **Markdown: Open Preview**.
+Use the test profile picker to run a seed or range (`0:128`), fuzz tape tests for a fixed budget (`5s`), replay a failure token, or trace a test. Click a failed assertion to open its source line.
 
-```blood
-pub fn square(n: i64) -> i64 {
-    // Keep the result in the same type.
-    n * n
-}
-```
+Set a breakpoint and press **F5** or run **Blood: Debug Project**. The extension builds with debug symbols and looks for `lldb-dap` through Xcode or PATH. It can also use [CodeLLDB](https://marketplace.visualstudio.com/items?itemName=vadimcn.vscode-lldb). A `blood` launch configuration accepts `entry`, `args`, `cwd`, `env` and `stopOnEntry`.
 
-The extension runs [Blood’s syntax lexer](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/syntax) as bundled WebAssembly. It uses VS Code’s Markdown token colors. It needs no compiler at runtime. Other languages keep their existing highlighters.
+## Explore the toolchain
 
-## Optional document styling
+| Run this Blood command | What you get |
+| --- | --- |
+| **Browse Blood Packages** | Search the installed catalog, inspect capabilities and FFI, then copy an install command or preview manifest and lockfile changes. |
+| **Browse Local Guides** | Open the installed compiler's guides, including ownership, effects, testing and upgrades. |
+| **Show Dependency Graph** | Inspect a locally rendered SVG, see cycles outlined in red and copy the Mermaid source. |
+| **Preview Compiler Rewrite** | Pick a compiler pass and review a read-only diff before applying changes. |
+| **Pin Project Toolchain** | Choose a compatible installed toolchain and confirm the manifest edit. |
 
-Enable `"vscode-blood.documentStyle": true` in user or workspace settings and reopen the preview. This applies to all Markdown documents in that scope. It sets 16px body text, 1.5 line spacing, 85% code in SF Mono with system fallbacks, neutral inline code, muted quotes and striped tables. The default is off.
+## Use Blood tools in chat
 
-## Build from source
+Run **Blood: Manage AI Tools for This Workspace** in a trusted project and choose **Enable**. Approve the Blood MCP server in your chat client when prompted. Try asking “Which tests reach `tempo.bpm`, and who calls it?”
 
-Use Node.js 22 or newer, Git, [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28), Clang 23 and wasm-ld on PATH. On macOS with Homebrew, install LLVM and LLD and add their bin directories to PATH.
+The eight [MCP tools](assistant/README.md) query saved files, compiler diagnostics, symbols, callers, tests, module dependencies, guides and packages. Clients can also use the change-impact and triage prompts, guide resources and the `blood-workspace` skill. The test tool lists relevant tests without executing them.
 
-```sh
-npm ci
-npm run package
-```
+AI access starts off. The local server runs fixed compiler queries. Your chat client may share returned paths, signatures and code excerpts with its model provider. Use the same command to disable access for the workspace.
 
-The build fetches the pinned Blood source into `.build/blood`, checks and compiles the lexer, runs the Markdown rendering test and produces a VSIX. Blood’s MIT license and upstream notices are bundled in the package.
+## Preview Markdown
+
+Label a fenced code block `blood` or `🩸` and run **Markdown: Open Preview**. Blood's [syntax lexer](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/syntax) highlights the block with the preview's token colors. Other languages keep their existing highlighters.
+
+Enable `vscode-blood.documentStyle` and reopen the preview for 16px body text, 1.5 line spacing, 85% code in SF Mono with system fallbacks, neutral inline code and striped tables. This optional style applies to all Markdown previews in its scope.
+
+## Troubleshooting
+
+- **Blood: Show Project Status** reports the compiler, workspace host, language server, index and AI status. Use **Blood: Show Output** for details.
+- Set `vscode-blood.compilerPath` to an absolute path on the workspace host. Otherwise the extension tries `BLOOD_COMPILER`, `~/.blood/bin/blood` and then PATH. Run **Blood: Restart Language Server** after upgrading.
+- `vscode-blood.compilerFeatures` defaults to `auto`, which leaves compiler features to LegacyCodeHQ Blood when it is enabled. Disable that extension and reload to switch, or choose `on` to run this integration explicitly. Choose `off` for grammar, snippets and Markdown alone.
+- If the debugger is missing, point `vscode-blood.lldbDapPath` to its executable on the workspace host. On Linux, use LLDB 23 for local variables and watches. LLDB 19 can stop at breakpoints but may leave Locals empty.
+
+See the [release notes](CHANGELOG.md) and [build instructions](CONTRIBUTING.md). Report problems with the platform, Blood version and a minimal example in [GitHub Issues](https://github.com/tomnagengast/vscode-blood/issues).

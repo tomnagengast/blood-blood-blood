@@ -47,5 +47,5 @@ case "$target" in
         ;;
 esac
 if [ "$mode" = package ]; then
-    vsce package --target "$target" --no-dependencies --skip-license
+    vsce package --target "$target" --githubBranch main --no-dependencies --skip-license
 fi
