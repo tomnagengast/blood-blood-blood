@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+Use the [blood-lang.org](https://blood-lang.org/) icon for the extension and Blood files, and its single drop in the Activity Bar.
+
 ## 0.3.0
 
 - Load the extension as native Blood on macOS Apple Silicon and Linux x64 and ARM64. Compiler features require Blood 0.0.28 or newer.

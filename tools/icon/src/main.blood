@@ -1,41 +1,8 @@
 namespace blood_icon
 
-priv fn drops(top: str, left: str, right: str) -> str {
-    let center = "M-3 3Q0 -3 3 3C19 32 54 65 54 95A54 54 0 0 1 -54 95C-54 65 -19 32 -3 3Z"
-    let side = "M50 106Q53 101 56 107C71 145 118 150 118 193C118 226 96 246 66 246S14 224 14 193C14 165 32 134 50 106Z"
-    "<path fill='${top}' transform='translate(128 6) scale(.95)' d='${center}'/>
-  <path fill='${left}' d='${side}'/>
-  <path fill='${right}' transform='translate(256) scale(-1 1)' d='${side}'/>"
-}
-
-priv fn document(defs: str, paths: str) -> str {
-    "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'>${defs}\n  ${paths}\n</svg>\n"
-}
-
-priv fn file_icon(color: str) -> str {
-    document("", drops(color, color, color))
-}
-
-priv fn gradient(id: str, start: str, end: str) -> str {
-    "<linearGradient id='${id}' x1='25%' y1='0%' x2='65%' y2='100%'>
-      <stop stop-color='${start}'/>
-      <stop offset='100%' stop-color='${end}'/>
-    </linearGradient>"
-}
-
-priv fn extension_icon() -> Vec<u8> fails { svg.Error, image.Error } {
-    let rose = gradient("rose", "#ff7657", "#ff1448")
-    let red = gradient("red", "#ff4566", "#d50939")
-    let cherry = gradient("cherry", "#ff154c", "#aa0635")
-    let paths = drops("url(#rose)", "url(#red)", "url(#cherry)")
-    let doc = document("<defs>${rose}${red}${cherry}</defs>", paths)
-    let surf = svg.render(doc, 256, 256)?
-    image.png_encode(image.Image { w: 256, h: 256, pixels: move surf.pixels })?
-}
-
 pub fn main() needs { std.sys.Fs } fails { svg.Error, image.Error, std.sys.IoError } {
-    let png = extension_icon()?
+    let icon = std.sys.Fs.read("../../icons/blood.svg")?
+    let surface = svg.render(icon.view_of(), 256, 256)?
+    let png = image.png_encode(image.Image { w: 256, h: 256, pixels: move surface.pixels })?
     std.sys.Fs.write_atomic("../../icons/blood.png", png.view_of())?
-    std.sys.Fs.write_atomic("../../icons/blood-dark.svg", file_icon("#ff687c"))?
-    std.sys.Fs.write_atomic("../../icons/blood-light.svg", file_icon("#c4193f"))?
 }

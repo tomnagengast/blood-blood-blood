@@ -12,7 +12,7 @@ Open a `.blood` or `.🩸` file. Type `std.text.` to explore the standard librar
 2. Install **Blood Blood Blood** (`tomnagengast.blood-blood-blood`) in VS Code 1.105 or newer. With Remote SSH, install the extension and compiler on the remote host.
 3. Open the folder containing `package.blood` or `workspace.blood`. Trust the folder if you know its contents. The **Blood** sidebar shows the compiler version, diagnostics, tasks and dependencies for each folder.
 
-Version 0.3.0 is an alpha for **Apple Silicon on macOS 15+** and **Linux x64 or ARM64 with glibc 2.34+ and libatomic**. Syntax coloring, snippets and Markdown highlighting work without the compiler, including in Restricted Mode.
+Version 0.3.1 is an alpha for **Apple Silicon on macOS 15+** and **Linux x64 or ARM64 with glibc 2.34+ and libatomic**. Syntax coloring, snippets and Markdown highlighting work without the compiler, including in Restricted Mode.
 
 ## Try Tap Tempo
 
