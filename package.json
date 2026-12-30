@@ -3,7 +3,7 @@
   "publisher": "tomnagengast",
   "displayName": "Blood Blood Blood",
   "description": "Blood language support for VS Code, written in Blood, for those who love Blood.",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "repository": "https://github.com/tomnagengast/blood-blood-blood.git",
   "engines": {
     "vscode": "^1.105.0"
@@ -127,7 +127,7 @@
         {
           "id": "blood-blood-blood",
           "title": "Blood",
-          "icon": "icons/blood-activity.svg"
+          "icon": "icons/blood.svg"
         }
       ]
     },

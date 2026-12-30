@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3
+
+Show the single Blood drop on a transparent background in editor tabs, the Explorer and the Marketplace.
+
 ## 0.3.2
 
 Settings and commands now use the `blood-blood-blood` prefix. Update custom settings and keybindings to use the new IDs, such as `blood-blood-blood.documentStyle` and `blood-blood-blood.run`.
