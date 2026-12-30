@@ -1,8 +1,16 @@
 namespace blood_icon
 
+priv fn drop(left: str) -> str {
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"$left 252.75 540 540\">
+  <path d=\"M 494.75 307.37 A 20.0 20.0 0 0 1 529.25 307.37 L 648.24 509.99 A 158.0 158.0 0 1 1 375.76 509.99 Z\" fill=\"#dc1f3a\"/>
+</svg>\n"
+}
+
 pub fn main() needs { std.sys.Fs } fails { svg.Error, image.Error, std.sys.IoError } {
-    let icon = std.sys.Fs.read("../../icons/blood.svg")?
-    let surface = svg.render(icon.view_of(), 256, 256)?
+    let icon = drop("242")
+    let surface = svg.render(icon, 256, 256)?
     let png = image.png_encode(image.Image { w: 256, h: 256, pixels: move surface.pixels })?
+    std.sys.Fs.write_atomic("../../icons/blood.svg", icon)?
+    std.sys.Fs.write_atomic("../../icons/blood-file.svg", drop("182.9375"))?
     std.sys.Fs.write_atomic("../../icons/blood.png", png.view_of())?
 }

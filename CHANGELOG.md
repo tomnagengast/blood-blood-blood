@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.4
+
+Center the Blood drop alongside VS Code’s default Seti file icons in Explorer and editor tabs.
+
 ## 0.3.3
 
 Show the single Blood drop on a transparent background in editor tabs, the Explorer and the Marketplace.
