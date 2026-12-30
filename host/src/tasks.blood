@@ -1,0 +1,71 @@
+namespace addon
+
+priv fn project_verbs() -> Vec<str> {
+    ["build", "check", "lint", "run", "test", "bench", "profile"]
+}
+
+priv fn task_definition(s: V, verb: str) -> V needs { Node } {
+    s.obj().with("type", s.s("blood")).with("verb", s.s(verb))
+}
+
+/// VS Code identifies configured tasks by their original definition object.
+priv fn project_task(s: V, p: V, definition: V) -> V needs { Node } {
+    if !p.exists() || p.get("disposed").flag() { return s.none() }
+    let verb = definition.get("verb").text()
+    if !project_verbs().contains(verb) { return s.none() }
+    let args = s.list([definition.get("verb")])
+    let matchers = s.list([])
+    if verb == "lint" {
+        args.push(s.s("--format=compact"))
+        args.push(s.s("--no-color"))
+        matchers.push(s.s("$$blood-lint"))
+    }
+    let options = s.obj().with("cwd", p.get("cwd"))
+    let proc = s.code().get("ProcessExecution").make([p.get("compiler"), args, options])
+    let item = s.code().get("Task").make([definition, p.get("folder"), s.s(verb), s.s("Blood"), proc, matchers])
+    if verb == "build" || verb == "check" { item.set("group", s.code().get("TaskGroup").get("Build")) }
+    if verb == "test" { item.set("group", s.code().get("TaskGroup").get("Test")) }
+    item
+}
+
+priv fn run_task(s: V, p: V, verb: str) -> V needs { Node } {
+    if !enabled(s) { return s.none() }
+    let item = project_task(s, p, task_definition(s, verb))
+    if !item.exists() { return s.none() }
+    s.code().get("tasks").call("executeTask", [item])
+}
+
+priv fn task_dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
+    if !enabled(s) {
+        if action == "task.provide" || action == "task.list" { return s.list([]) }
+        return s.none()
+    }
+    match action {
+        "task.provide" => {
+            let projects = s.get("projects").values()
+            let pending = s.list([])
+            for i in 0..projects.count() {
+                let p = projects.at(i)
+                if p.get("manifest").flag() { pending.push(p.get("ready").get("promise")) }
+            }
+            s.global().get("Promise").call("all", [pending]).call("then", [s.bind("task.list", [a[0]])])
+        },
+        "task.list" => {
+            let items = s.list([])
+            for i in 0..a[1].count() {
+                if a[0].get("isCancellationRequested").flag() { break }
+                let p = a[1].at(i)
+                if !p.exists() || p.get("disposed").flag() { continue }
+                for verb in project_verbs() { items.push(project_task(s, p, task_definition(s, verb))) }
+            }
+            items
+        },
+        "task.resolve" => {
+            let p = s.project(a[0].get("scope").get("uri"))
+            if !p.exists() { return s.none() }
+            p.get("ready").get("promise").call("then", [s.bind("task.resolved", [a[0].get("definition")])])
+        },
+        "task.resolved" => project_task(s, a[1], a[0]),
+        _ => s.none(),
+    }
+}

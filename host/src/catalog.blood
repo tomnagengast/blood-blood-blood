@@ -158,5 +158,5 @@ priv fn apply_project_change(s: V, p: V, action: str, data: V, choice: V) -> V n
         }
     }
     if action == "applyPin" { return query_cli(s, p, "pin", s.list([s.s("toolchain"), s.s("use"), data])) }
-    task(s, p, "pkg add", data)
+    query_cli(s, p, "addPackage", data)
 }

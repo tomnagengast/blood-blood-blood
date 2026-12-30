@@ -2,8 +2,14 @@ namespace addon
 
 priv fn register_tools(s: V) needs { Node } {
     s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.new"), s.bind("new", [])]))
-    for verb in ["check", "lint", "build", "run", "bench", "profile", "callers", "dependencies",
-        "syntax", "packages", "guide", "toolchains", "status", "rewrite", "debug", "testImpact"] {
+    let provider = s.obj().with("provideTasks", s.bind("task.provide", [])).with("resolveTask", s.bind("task.resolve", []))
+    s.keep(s.code().get("tasks").call("registerTaskProvider", [s.s("blood"), provider]))
+    let commands = project_verbs()
+    for verb in ["callers", "dependencies", "syntax", "packages", "guide", "toolchains", "status",
+        "rewrite", "debug", "testImpact"] {
+        commands.push(verb.clone())
+    }
+    for verb in commands {
         s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.$verb"), s.bind("tool", [s.s(verb)])]))
     }
     s.set("reports", s.map())
@@ -59,20 +65,8 @@ priv fn execute(s: V, verb: str, p: V) -> V needs { Node } {
         "guide" => query_cli(s, p, "topics", s.strings(["guide", "list"])),
         "toolchains" => query_cli(s, p, "toolchains", s.strings(["toolchain", "list"])),
         "status" => status(s, p),
-        "lint" => task(s, p, verb, s.strings(["lint", "--format=compact", "--no-color"])),
-        _ => task(s, p, verb, s.strings([verb.clone()])),
+        _ => run_task(s, p, verb),
     }
-}
-
-priv fn task(s: V, p: V, verb: str, args: V) -> V needs { Node } {
-    if p.get("disposed").flag() || !enabled(s) { return s.none() }
-    let options = s.obj().with("cwd", p.get("cwd"))
-    let proc = s.code().get("ProcessExecution").make([p.get("compiler"), args, options])
-    let definition = s.obj().with("type", s.s("blood")).with("verb", s.s(verb))
-    let matchers = if verb == "lint" { s.strings(["$$blood-lint"]) } else { s.list([]) }
-    let item = s.code().get("Task").make([definition, p.get("folder"), s.s(verb), s.s("Blood"), proc, matchers])
-    if verb == "build" || verb == "check" { item.set("group", s.code().get("TaskGroup").get("Build")) }
-    s.code().get("tasks").call("executeTask", [item])
 }
 
 priv fn query_cli(s: V, p: V, action: str, args: V) -> V needs { Node } {
@@ -80,7 +74,8 @@ priv fn query_cli(s: V, p: V, action: str, args: V) -> V needs { Node } {
     args.push(s.s("--json"))
     let job = s.promise().with("args", args)
     let options = s.obj().with("cwd", p.get("cwd")).with("maxBuffer", s.n(32 * 1024 * 1024))
-        .with("windowsHide", s.b(true)).with("timeout", s.n(20000))
+        .with("windowsHide", s.b(true))
+    if action != "addPackage" && action != "pin" { options.set("timeout", s.n(20000)) }
     let reply = s.bind("cli", [p, s.s(action), job])
     let _ = s.builtin("child_process").call("execFile", [p.get("compiler"), args, options, reply])
     job.get("promise")
@@ -101,6 +96,11 @@ priv fn cli_result(s: V, a: [V]) -> V needs { Node } {
         "guide" => show_guide(s, p, a[2].get("args").at(1).text(), report.get("text").text()),
         "toolchains" => toolchains(s, p, report.get("output").text()),
         "pin" => restart(s),
+        "addPackage" => {
+            let name = report.get("dep").text()
+            let _ = s.window().call("showInformationMessage", [s.s("Added $name to ${p.get("folder").get("name").text()}.")])
+            restart(s)
+        },
         "previewPackage" => package_preview(s, p, report, a[2].get("args")),
         _ => pick_catalog(s, p, a[1].text(), report),
     }
