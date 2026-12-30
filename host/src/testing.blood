@@ -1,0 +1,253 @@
+namespace addon
+
+priv fn create_tests(s: V, p: V) needs { Node } {
+    let folder = p.get("folder")
+    let key = folder.get("uri").call("toString", []).text()
+    let controller = s.code().get("tests").call("createTestController", [
+        s.s("blood:$key"), s.s("Blood · ${folder.get("name").text()}"),
+    ])
+    p.set("testController", controller)
+    p.set("testItems", s.map())
+    p.set("testJobs", s.map())
+    p.set("testWatchers", s.map())
+    p.set("testReplays", s.map())
+    controller.set("resolveHandler", s.bind("test.resolve", [p]))
+    controller.set("refreshHandler", s.bind("test.refresh", [p]))
+    let kind = s.code().get("TestRunProfileKind").get("Run")
+    for (mode, label) in [
+        ("run", "Run Blood Tests"),
+        ("seed", "Run Blood Tests with Seed or Range…"),
+        ("fuzz", "Fuzz Blood Tests…"),
+        ("replay", "Replay Blood Failure…"),
+        ("trace", "Trace Blood Test…"),
+    ] {
+        let _ = controller.call("createRunProfile", [
+            s.s(label), kind, s.bind("test.run", [p, s.s(mode)]), s.b(mode == "run"), s.none(), s.b(mode == "run"),
+        ])
+    }
+}
+
+priv fn dispose_tests(s: V, p: V) needs { Node } {
+    let controller = p.get("testController")
+    if !controller.exists() { return }
+    p.set("testController", s.none())
+    let _ = s.global().call("clearTimeout", [p.get("testTimer")])
+    let watchers = p.get("testWatchers").values()
+    for i in 0..watchers.count() { stop_watching(s, p, watchers.at(i)) }
+    let jobs = p.get("testJobs").values()
+    for i in 0..jobs.count() { cancel_test_job(s, p, jobs.at(i)) }
+    let _ = controller.call("dispose", [])
+}
+
+priv fn test_path(s: V, doc: V) -> str needs { Node } {
+    s.workspace().call("asRelativePath", [doc.get("uri"), s.b(false)]).text().replace("\\", "/")
+}
+
+priv fn test_document(s: V, p: V, doc: V, saved: bool) needs { Node } {
+    if !p.get("testController").exists() || doc.get("languageId").text() != "blood" { return }
+    let folder = s.workspace().call("getWorkspaceFolder", [doc.get("uri")])
+    if !folder.get("uri").call("toString", []).same(p.get("folder").get("uri").call("toString", [])) { return }
+    if saved {
+        let _ = s.global().call("clearTimeout", [p.get("testTimer")])
+        p.set("testTimer", s.global().call("setTimeout", [s.bind("test.saved", [p]), s.n(180)]))
+    } else {
+        let file = p.get("testController").get("items").call("get", [s.s(test_path(s, doc))])
+        if !file.exists() { return }
+        let symbols = s.commands().call("executeCommand", [s.s("vscode.executeDocumentSymbolProvider"), doc.get("uri")])
+        let _ = symbols.call("then", [
+            s.bind("test.located", [p, file, doc, doc.get("version")]), s.bind("test.ignore", []),
+        ])
+    }
+}
+
+priv fn locate_tests(s: V, a: [V]) needs { Node } {
+    let file = a[1]
+    let symbols = a[4]
+    if !symbols.is_list() || !a[2].get("version").same(a[3]) { return }
+    if !a[0].get("testController").get("items").call("get", [file.get("id")]).same(file) { return }
+    let ranges = s.map()
+    for i in 0..symbols.count() {
+        let symbol = symbols.at(i)
+        let range = symbol.get("range")
+        let _ = ranges.call("set", [symbol.get("name"), if range.exists() { range } else { symbol.get("location").get("range") }])
+    }
+    let _ = file.get("children").call("forEach", [s.bind("test.range", [ranges])])
+}
+
+priv fn test_range(s: V, ranges: V, item: V) needs { Node } {
+    let name = item.get("id").text()
+    loop {
+        let range = ranges.call("get", [s.s(name)])
+        if range.exists() { item.set("range", range); return }
+        let next = name.split_once(".") ?? break
+        name = next.after
+    }
+    item.set("range", s.none())
+}
+
+// Reuse the items held by a continuous run while reconciling added and removed tests.
+priv fn reconcile_tests(s: V, p: V, choices: V) needs { Node } {
+    let controller = p.get("testController")
+    let groups = s.map()
+    let items = s.map()
+    for i in 0..choices.count() {
+        let choice = choices.at(i)
+        let name = choice.get("name")
+        let path = s.s(choice.get("path").text().replace("\\", "/"))
+        if path.text().is_empty() || name.text().is_empty() { continue }
+        let group = groups.call("get", [path])
+        if !group.exists() {
+            let file = controller.get("items").call("get", [path])
+            if !file.exists() {
+                let uri = s.code().get("Uri").call("joinPath", [p.get("folder").get("uri"), path])
+                file = controller.call("createTestItem", [path, path, uri])
+            }
+            group = s.obj().with("file", file).with("tests", s.list([]))
+            let _ = groups.call("set", [path, group])
+        }
+        let file = group.get("file")
+        let item = file.get("children").call("get", [name])
+        if !item.exists() { item = controller.call("createTestItem", [name, name, file.get("uri")]) }
+        group.get("tests").push(item)
+        let _ = items.call("set", [name, item])
+    }
+    let entries = groups.values()
+    let files = s.list([])
+    for i in 0..entries.count() {
+        let entry = entries.at(i)
+        let _ = entry.get("file").get("children").call("replace", [entry.get("tests")])
+        files.push(entry.get("file"))
+    }
+    let _ = controller.get("items").call("replace", [files])
+    p.set("testItems", items)
+    let docs = s.workspace().get("textDocuments")
+    for i in 0..docs.count() { test_document(s, p, docs.at(i), false) }
+}
+
+priv fn test_job(s: V, p: V, mode: str, token: V) -> V needs { Node } {
+    let job = s.obj().with("mode", s.s(mode)).with("deferred", s.promise())
+    let _ = p.get("testJobs").call("set", [job, job])
+    job.set("cancel", token.call("onCancellationRequested", [s.bind("test.cancel", [p, job])]))
+    job
+}
+
+priv fn finish_test_job(s: V, p: V, job: V) needs { Node } {
+    if job.get("done").flag() { return }
+    job.set("done", s.b(true))
+    let _ = job.get("cancel").call("dispose", [])
+    let _ = job.get("runCancel").call("dispose", [])
+    let _ = job.get("run").call("end", [])
+    let _ = p.get("testJobs").call("delete", [job])
+    if p.get("testDiscovery").same(job) { p.set("testDiscovery", s.none()) }
+    let _ = job.get("deferred").get("resolve").invoke(s.none(), [])
+}
+
+priv fn cancel_test_job(s: V, p: V, job: V) needs { Node } {
+    if !job.exists() || job.get("done").flag() { return }
+    let _ = job.get("child").call("kill", [])
+    if job.get("started").flag() {
+        let tests = job.get("selected").values()
+        for i in 0..tests.count() { let _ = job.get("run").call("skipped", [tests.at(i)]) }
+    }
+    finish_test_job(s, p, job)
+}
+
+priv fn execute_tests(s: V, p: V, job: V, value: str) needs { Node } {
+    if job.get("done").flag() { return }
+    let mode = job.get("mode").text()
+    let names = Vec.new<str>()
+    let run = job.get("run")
+    if run.exists() && mode != "impact" {
+        let items = job.get("selected").values()
+        if items.count() == 0 { finish_test_job(s, p, job); return }
+        for i in 0..items.count() {
+            let item = items.at(i)
+            names.push(item.get("id").text())
+            let _ = run.call("started", [item])
+        }
+        job.set("started", s.b(true))
+    }
+    let args = bloodcode.test_arguments(mode, value, names, job.get("all").flag())
+    let options = s.obj().with("cwd", p.get("cwd")).with("windowsHide", s.b(true))
+        .with("maxBuffer", s.n(32 * 1024 * 1024)).with("encoding", s.s("utf8"))
+    let child = s.builtin("child_process").call("execFile", [
+        p.get("compiler"), s.strings(args), options, s.bind("test.done", [p, job]),
+    ])
+    let _ = child.get("stdin").call("end", [])
+    job.set("child", child)
+}
+
+priv fn refresh_tests(s: V, p: V, token: V, saved: bool) -> V needs { Node } {
+    if !p.get("testController").exists() || token.get("isCancellationRequested").flag() { return s.none() }
+    let current = p.get("testDiscovery")
+    if current.exists() && !saved { return current.get("deferred").get("promise") }
+    cancel_test_job(s, p, current)
+    let job = test_job(s, p, "discover", token)
+    job.set("saved", s.b(saved))
+    p.set("testDiscovery", job)
+    execute_tests(s, p, job, "")
+    job.get("deferred").get("promise")
+}
+
+priv fn test_impact(s: V, p: V, doc: V) -> V needs { Node } {
+    if !p.get("testController").exists() { return s.none() }
+    if doc.get("isDirty").flag() { return s.error("Save the active file before running related tests.") }
+    let job = refresh_tests(s, p, s.none(), false)
+    let discovery = p.get("testDiscovery")
+    job.call("then", [s.bind("test.impact", [p, discovery, s.s(test_path(s, doc))])])
+}
+
+priv fn test_done(s: V, a: [V]) needs { Node } {
+    let p = a[0]
+    let job = a[1]
+    if job.get("done").flag() { return }
+    let report = s.parse(a[3].text())
+    let error = test_error(report, a[4].text(), a[2].get("message").text())
+    if job.get("mode").text() == "discover" {
+        let empty = report.get("listing").flag() && report.get("choices").count() == 0 && error == "no matching tests"
+        if report.get("choices").is_list() && (report.get("ok").flag() || empty) {
+            reconcile_tests(s, p, report.get("choices"))
+            job.set("ready", s.b(true))
+            if job.get("saved").flag() {
+                let watchers = p.get("testWatchers").values()
+                for i in 0..watchers.count() { rerun_tests(s, p, watchers.at(i)) }
+            }
+        } else if job.get("saved").flag() {
+            s.log("Test discovery failed. $error")
+        } else {
+            let _ = s.error("Test discovery failed. $error")
+        }
+    } else {
+        report_tests(s, p, job, report, error)
+    }
+    finish_test_job(s, p, job)
+}
+
+priv fn test_dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
+    match action {
+        "test.resolve" => { if !a[1].exists() { return refresh_tests(s, a[0], s.none(), false) } }
+        "test.refresh" => return refresh_tests(s, a[0], a[1], false),
+        "test.saved" => return refresh_tests(s, a[0], s.none(), true),
+        "test.located" => locate_tests(s, a),
+        "test.range" => test_range(s, a[0], a[1]),
+        "test.run" => return request_tests(s, a[0], a[1].text(), a[2], a[3]),
+        "test.stop" => stop_watching(s, a[0], a[1]),
+        "test.cancel" => cancel_test_job(s, a[0], a[1]),
+        "test.done" => test_done(s, a),
+        "test.pick" => pick_test(s, a[0], a[1], a[2]),
+        "test.input" => test_input(s, a[0], a[1], a[2]),
+        "test.validate" => {
+            let error = bloodcode.test_input_error(a[0].text(), a[2].text().trim(), a[1].text())
+            if !error.is_empty() { return s.s(error) }
+        }
+        "test.impact" => {
+            if a[1].get("ready").flag() && a[0].get("testController").exists() {
+                let request = s.code().get("TestRunRequest").make([])
+                let job = start_test_run(s, a[0], "impact", request, s.none(), a[2].text())
+                return job.get("deferred").get("promise")
+            }
+        }
+        _ => ()
+    }
+    s.none()
+}

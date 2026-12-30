@@ -1,0 +1,89 @@
+namespace bloodcode
+
+priv fn integer(value: str) -> bool {
+    if value.is_empty() { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if c < '0' || c > '9' { return false }
+    }
+    let parsed: Option<u64> = try std.num.parse_u64(value)
+    parsed.is_some()
+}
+
+priv fn positive(value: str) -> bool {
+    integer(value) && (std.num.parse_u64(value) ?? 0) != 0
+}
+
+/// Validate before starting a run. Keep input as text so large seeds and replay tokens
+/// containing spaces survive the trip through the extension host.
+pub fn test_input_error(mode: str, value: str, name: str) -> str {
+    if mode == "seed" {
+        if integer(value) { return "" }
+        if (try value.split_once(":")) is .Ok(parts) && integer(parts.before) && positive(parts.after) { return "" }
+        return "Enter a seed such as 3 or a range such as 0:128."
+    }
+    if mode == "fuzz" {
+        if positive(value.strip_suffix("s") ?? value.clone()) { return "" }
+        return "Enter a candidate count such as 250 or a time budget such as 5s."
+    }
+    if mode == "trace" && (value.is_empty() || integer(value)) { return "" }
+    if (mode == "replay" || mode == "trace") && !value.starts_with("bt1_${name.len()}_${name}_") {
+        return "Enter a Blood bt1_ replay token for $name."
+    }
+    ""
+}
+
+pub fn test_arguments(mode: str, value: str, names: [str], all: bool) -> Vec<str> {
+    let args: Vec<str> = ["test", "--json"]
+    match mode {
+        "discover" => { args.push("--list"); args.push("--offline"); return args }
+        "impact" => { args.push("--all-reaching"); args.push("./$value"); return args }
+        "replay" => { args.push("--replay"); args.push(value.clone()); return args }
+        "trace" => {
+            args.push("--trace")
+            if value.starts_with("bt1_") {
+                args.push(value.clone())
+            } else {
+                args.push(names[0].clone())
+                if !value.is_empty() { args.push("--seed"); args.push(value.clone()) }
+            }
+            return args
+        }
+        "seed" => { args.push(if value.contains(":") { "--seeds" } else { "--seed" }); args.push(value.clone()) }
+        "fuzz" => { args.push("--fuzz"); args.push(value.clone()) }
+        _ => ()
+    }
+    if !all {
+        args.push("--exact")
+        for name in names { args.push("-k"); args.push(name.clone()) }
+    }
+    args
+}
+
+pub struct TestLocation {
+    pub path: str
+    pub line: u64
+}
+
+/// Native assertions report the source as `(path:line)`. VS Code indexes from zero.
+pub fn test_location(detail: str) -> Option<TestLocation> {
+    let first = detail.split_once("\n") ?? std.text.Pair { before: detail.clone(), after: "" }
+    let line = first.before.trim().strip_suffix(")") ?? return .None
+    let ref = line.rsplit_once(" (") ?? return .None
+    let point = ref.after.rsplit_once(":") ?? return .None
+    if !point.before.ends_with(".blood") && !point.before.ends_with(".🩸") { return .None }
+    let n = std.num.parse_u64(point.after) ?? return .None
+    if n == 0 || n > 2_147_483_647 { return .None }
+    .Some(TestLocation { path: point.before, line: n - 1 })
+}
+
+test "trace a replay token containing spaces as one argument" {
+    let token = "bt1_21_lens.math.seed metric_3"
+    let expected: Vec<str> = ["test", "--json", "--trace", "bt1_21_lens.math.seed metric_3"]
+    assert test_arguments("trace", token, ["lens.math.seed metric"], false) == expected
+}
+
+test "locate an assertion in a Unicode source file with spaces" {
+    let failure = "blood failure: assert failed in lens:lens.doubles (src/my tests.🩸:4)\n6 != 8\n"
+    assert test_location(failure) is .Some(point) && point.path == "src/my tests.🩸" && point.line == 3
+}

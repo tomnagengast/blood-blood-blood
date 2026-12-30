@@ -1,0 +1,120 @@
+namespace addon
+
+priv fn requested_ids(items: V) -> Set<str> needs { Node } {
+    let ids = Set.new<str>()
+    for i in 0..items.count() { let _ = ids.insert(items.at(i).get("id").text()) }
+    ids
+}
+
+priv fn selected_tests(s: V, p: V, request: V) -> V needs { Node } {
+    let selected = s.map()
+    let include = requested_ids(request.get("include"))
+    let exclude = requested_ids(request.get("exclude"))
+    let all = !request.get("include").exists()
+    let tests = p.get("testItems").values()
+    for i in 0..tests.count() {
+        let item = tests.at(i)
+        let name = item.get("id").text()
+        let file = item.get("parent").get("id").text()
+        if exclude.contains(file) || exclude.contains(name) { continue }
+        if all || include.contains(file) || include.contains(name) {
+            let _ = selected.call("set", [item.get("id"), item])
+        }
+    }
+    selected
+}
+
+priv fn stop_watching(s: V, p: V, watcher: V) needs { Node } {
+    let _ = p.get("testWatchers").call("delete", [watcher])
+    let _ = watcher.get("cancel").call("dispose", [])
+    cancel_test_job(s, p, watcher.get("job"))
+}
+
+priv fn rerun_tests(s: V, p: V, watcher: V) needs { Node } {
+    cancel_test_job(s, p, watcher.get("job"))
+    let token = watcher.get("token")
+    if !token.get("isCancellationRequested").flag() {
+        watcher.set("job", start_test_run(s, p, "run", watcher.get("request"), token, ""))
+    }
+}
+
+priv fn request_tests(s: V, p: V, mode: str, request: V, token: V) -> V needs { Node } {
+    if !p.get("testController").exists() || token.get("isCancellationRequested").flag() { return s.none() }
+    if request.get("continuous").flag() && mode == "run" {
+        let watcher = s.obj().with("request", request).with("token", token)
+        let _ = p.get("testWatchers").call("set", [watcher, watcher])
+        watcher.set("cancel", token.call("onCancellationRequested", [s.bind("test.stop", [p, watcher])]))
+        rerun_tests(s, p, watcher)
+        return s.none()
+    }
+    let job = start_test_run(s, p, mode, request, token, "")
+    job.get("deferred").get("promise")
+}
+
+priv fn start_test_run(s: V, p: V, mode: str, request: V, token: V, path: str) -> V needs { Node } {
+    let job = test_job(s, p, mode, token)
+    let run = p.get("testController").call("createTestRun", [request])
+    job.set("run", run)
+    job.set("runCancel", run.get("token").call("onCancellationRequested", [s.bind("test.cancel", [p, job])]))
+    if mode == "impact" {
+        job.set("path", s.s(path))
+        execute_tests(s, p, job, path)
+        return job
+    }
+    let selected = selected_tests(s, p, request)
+    job.set("selected", selected)
+    job.set("all", s.b(!request.get("include").exists() && request.get("exclude").count() == 0))
+    let count = selected.get("size").number()
+    if count == 0 {
+        finish_test_job(s, p, job)
+    } else if mode == "run" {
+        execute_tests(s, p, job, "")
+    } else if mode == "replay" || mode == "trace" {
+        let names = s.global().get("Array").call("from", [selected.call("keys", [])])
+        if count == 1 {
+            pick_test(s, p, job, names.at(0))
+        } else {
+            let prompt = if mode == "trace" { "Choose a test to trace" } else { "Choose a test to replay" }
+            let pick = s.window().call("showQuickPick", [names, s.obj().with("placeHolder", s.s(prompt)), run.get("token")])
+            let _ = pick.call("then", [s.bind("test.pick", [p, job]), s.bind("test.cancel", [p, job])])
+        }
+    } else {
+        prompt_test(s, p, job, s.s(""))
+    }
+    job
+}
+
+priv fn pick_test(s: V, p: V, job: V, name: V) needs { Node } {
+    if job.get("done").flag() { return }
+    if !name.exists() { finish_test_job(s, p, job); return }
+    let item = job.get("selected").call("get", [name])
+    job.set("selected", s.map().call("set", [name, item]))
+    job.set("single", name)
+    prompt_test(s, p, job, name)
+}
+
+priv fn prompt_test(s: V, p: V, job: V, name: V) needs { Node } {
+    let (title, prompt, value) = match job.get("mode").text() {
+        "seed" => ("Run Blood Tests", "Enter one seed or a start:count range.", s.s("0:8")),
+        "fuzz" => ("Fuzz Blood Tests", "Enter a candidate count or time budget such as 5s for tests with a tape.", s.s("250")),
+        "trace" => ("Trace ${name.text()}", "Leave blank for a regular test. For a generated case, enter a seed or replay token.", p.get("testReplays").call("get", [name])),
+        _ => ("Replay ${name.text()}", "Use the reduced failure token or paste a Blood bt1_ token from Test Results.", p.get("testReplays").call("get", [name])),
+    }
+    let options = s.obj().with("title", s.s(title)).with("prompt", s.s(prompt)).with("value", value)
+        .with("validateInput", s.bind("test.validate", [job.get("mode"), name]))
+    let input = s.window().call("showInputBox", [options, job.get("run").get("token")])
+    let _ = input.call("then", [s.bind("test.input", [p, job]), s.bind("test.cancel", [p, job])])
+}
+
+priv fn test_input(s: V, p: V, job: V, answer: V) needs { Node } {
+    if job.get("done").flag() { return }
+    if !answer.exists() { finish_test_job(s, p, job); return }
+    let value = answer.text().trim()
+    let error = bloodcode.test_input_error(job.get("mode").text(), value, job.get("single").text())
+    if !error.is_empty() {
+        let _ = s.error(error)
+        finish_test_job(s, p, job)
+        return
+    }
+    execute_tests(s, p, job, value)
+}

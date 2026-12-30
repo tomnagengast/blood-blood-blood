@@ -1,0 +1,135 @@
+namespace addon
+
+priv fn test_error(report: V, stderr: str, message: str) -> str needs { Node } {
+    let text = report.get("message").text()
+    if !text.is_empty() { return text }
+    let diagnostics = report.get("diagnostics")
+    if diagnostics.count() > 0 { return diagnostics.call("join", [report.s("\n")]).text() }
+    let refusal = report.get("refusals").at(0).get("why").text()
+    if !refusal.is_empty() { return refusal }
+    if !stderr.is_empty() { return stderr.trim() }
+    if !message.is_empty() { return message.clone() }
+    "Blood returned no test result."
+}
+
+priv fn test_message(s: V, p: V, item: V, detail: str) -> V needs { Node } {
+    let message = s.code().get("TestMessage").make([s.s(detail)])
+    let location = s.code().get("Location")
+    if bloodcode.test_location(detail) is .Some(point) {
+        let uri = s.code().get("Uri").call("joinPath", [p.get("folder").get("uri"), s.s(point.path)])
+        let position = s.code().get("Position").make([s.n(point.line), s.n(0)])
+        message.set("location", location.make([uri, position]))
+    } else if item.get("range").exists() {
+        message.set("location", location.make([item.get("uri"), item.get("range")]))
+    }
+    message
+}
+
+priv fn append_test_output(run: V, item: V, text: str) needs { Node } {
+    if text.is_empty() { return }
+    let clean = text.replace("\r\n", "\n").replace("\n", "\r\n")
+    if !clean.ends_with("\r\n") { clean.push("\r\n") }
+    let _ = run.call("appendOutput", [run.s(clean), run.none(), item])
+}
+
+priv fn trace_output(observation: V) -> str needs { Node } {
+    let history = observation.get("history")
+    let frames = observation.get("frames")
+    let text = "VM trace · ${history.count()} of ${observation.get("events").number()} events\n"
+    for i in 0..history.count() {
+        let event = history.at(i)
+        let kind = event.get("kind")
+        let branch = kind.get("Branch")
+        let label = if branch.exists() { "Branch → block ${branch.get("to_bb").number()}" } else if kind.kind() == 4 { kind.text() } else { kind.json() }
+        text.push("  ${event.get("step").json()}  $label  ${event.get("symbol").text()}\n")
+    }
+    for i in 0..frames.count() {
+        let frame = frames.at(i)
+        text.push("\n${frame.get("symbol").text()}\n")
+        let locals = frame.get("locals")
+        for j in 0..locals.count() {
+            let local = locals.at(j)
+            text.push("  ${local.get("name").text()} = ${local.get("value").text()}\n")
+        }
+    }
+    text
+}
+
+priv fn report_test(s: V, p: V, job: V, item: V, choice: V, refusal: str, error: str) needs { Node } {
+    let run = job.get("run")
+    let observation = choice.get("observation")
+    let mode = job.get("mode").text()
+    if mode == "impact" {
+        append_test_output(run, item, "${choice.get("reason").text()} · depth ${choice.get("depth").number()} from ${job.get("path").text()}")
+    }
+    for stream in ["stdout", "stderr"] { append_test_output(run, item, observation.get(stream).text()) }
+    if mode == "trace" && observation.exists() { append_test_output(run, item, trace_output(observation)) }
+    if (mode == "seed" || mode == "fuzz") && observation.exists() {
+        append_test_output(run, item, "Cases tried · ${observation.get("ran").json()}")
+    }
+    let stop = observation.get("stop").text()
+    if stop == "Complete" { let _ = run.call("passed", [item]); return }
+    if stop == "Skipped" { let _ = run.call("skipped", [item]); return }
+
+    let token = observation.get("reduced").text()
+    if token.is_empty() { token = observation.get("original").text() }
+    if token.starts_with("bt1_") {
+        let _ = p.get("testReplays").call("set", [item.get("id"), s.s(token)])
+        append_test_output(run, item, "Replay token · $token")
+    }
+    append_test_output(run, item, observation.get("rerun").text())
+    let detail = observation.get("detail").text().trim()
+    if detail.is_empty() { detail = choice.get("refusal").text() }
+    if detail.is_empty() { detail = refusal.clone() }
+    if detail.is_empty() { detail = stop.clone() }
+    if detail.is_empty() { detail = error.clone() }
+    let verdict = if stop == "Failed" { "failed" } else { "errored" }
+    let _ = run.call(verdict, [item, test_message(s, p, item, detail)])
+}
+
+priv fn by_test_name(rows: V) -> V needs { Node } {
+    let index = rows.map()
+    for i in 0..rows.count() {
+        let row = rows.at(i)
+        let _ = index.call("set", [row.get("name"), row])
+    }
+    index
+}
+
+priv fn report_tests(s: V, p: V, job: V, report: V, error: str) needs { Node } {
+    let choices = report.get("choices")
+    let run = job.get("run")
+    let excluded = by_test_name(report.get("exclusions"))
+    let refusals = by_test_name(report.get("refusals"))
+    if job.get("mode").text() == "impact" {
+        if choices.count() == 0 {
+            let text = if report.get("ok").flag() || error == "no matching tests" { "No tests reach this file." } else { error.clone() }
+            append_test_output(run, s.none(), text)
+            let _ = s.window().call("showInformationMessage", [s.s(text)])
+            return
+        }
+        for i in 0..choices.count() {
+            let choice = choices.at(i)
+            let name = choice.get("name")
+            let item = p.get("testItems").call("get", [name])
+            if !item.exists() { continue }
+            let _ = run.call("started", [item])
+            report_test(s, p, job, item, choice, refusals.call("get", [name]).get("why").text(), error)
+        }
+        return
+    }
+    let included = by_test_name(choices)
+    let selected = job.get("selected").values()
+    for i in 0..selected.count() {
+        let item = selected.at(i)
+        let name = item.get("id")
+        let skip = excluded.call("get", [name])
+        if skip.exists() {
+            append_test_output(run, item, skip.get("why").text())
+            let _ = run.call("skipped", [item])
+        } else {
+            let refusal = refusals.call("get", [name]).get("why").text()
+            report_test(s, p, job, item, included.call("get", [name]), refusal, error)
+        }
+    }
+}
