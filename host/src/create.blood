@@ -1,25 +1,38 @@
 namespace addon
 
-priv fn create_project(s: V) -> V needs { Node } {
-    if !enabled(s) { return s.error("Enable compiler features in a trusted window first.") }
-    let options = s.obj().with("canSelectFiles", s.b(false)).with("canSelectFolders", s.b(true))
-        .with("canSelectMany", s.b(false)).with("openLabel", s.s("Select Parent Folder"))
-    s.window().call("showOpenDialog", [options]).call("then", [s.bind("new.parent", [])])
-}
-
 priv fn new_project_dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
     if !enabled(s) {
+        if action == "new.start" { return s.error("Enable compiler features in a trusted window first.") }
         if action == "new.version" || action == "new.created" { return a[0].call("resolve", [s.none()]) }
         return s.none()
     }
     match action {
+        "new.start" => {
+            let label = if a[0].flag() { "Copy and Open Tap Tempo Here" } else { "Select Parent Folder" }
+            let options = s.obj().with("canSelectFiles", s.b(false)).with("canSelectFolders", s.b(true))
+                .with("canSelectMany", s.b(false)).with("openLabel", s.s(label))
+            s.window().call("showOpenDialog", [options]).call("then", [s.bind("new.parent", [a[0]])])
+        },
         "new.parent" => {
-            let parent = a[0].at(0)
+            let parent = a[1].at(0)
             if !parent.exists() { return s.none() }
             if parent.get("scheme").text() != "file" { return s.error("Select a folder on the workspace host.") }
+            if a[0].flag() {
+                let uri = s.code().get("Uri")
+                let source = uri.call("joinPath", [s.get("context").get("extensionUri"), s.s("examples/tempo")])
+                let target = uri.call("joinPath", [parent, s.s("tempo")])
+                let options = s.obj().with("overwrite", s.b(false))
+                return s.workspace().get("fs").call("copy", [source, target, options])
+                    .call("then", [s.bind("new.copied", [target]), s.bind("new.failed", [])])
+            }
             let options = s.obj().with("title", s.s("New Blood project")).with("prompt", s.s("Name the new project folder"))
                 .with("placeHolder", s.s("hello_blood")).with("validateInput", s.bind("new.validate", [parent]))
             s.window().call("showInputBox", [options]).call("then", [s.bind("new.name", [parent])])
+        },
+        "new.copied" => s.commands().call("executeCommand", [s.s("vscode.openFolder"), a[0], s.b(true)]),
+        "new.failed" => {
+            if a[0].get("code").text() == "FileExists" { return s.error("This folder already contains tempo. Choose a different parent folder.") }
+            s.error("Could not copy the sample. ${a[0].get("message").text()}")
         },
         "new.validate" => {
             let name = a[1].text()

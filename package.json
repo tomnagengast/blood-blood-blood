@@ -258,6 +258,12 @@
         "enablement": "isWorkspaceTrusted"
       },
       {
+        "command": "vscode-blood.sample",
+        "title": "Open Tap Tempo Sample…",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
         "command": "vscode-blood.updateExpectation",
         "title": "Update Expectation…",
         "category": "Blood",

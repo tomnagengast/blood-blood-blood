@@ -6,6 +6,10 @@
 !icons/*.svg
 !icons/*.png
 !snippets/*.json
+!examples/tempo/README.md
+!examples/tempo/*.blood
+!examples/tempo/src/*.blood
+!examples/tempo/src/*.🩸
 !dist/LICENSE
 !dist/*-LICENSE.txt
 !dist/THIRD-PARTY-NOTICES.md

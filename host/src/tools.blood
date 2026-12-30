@@ -1,7 +1,9 @@
 namespace addon
 
 priv fn register_tools(s: V) needs { Node } {
-    s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.new"), s.bind("new", [])]))
+    for cmd in ["new", "sample"] {
+        s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.$cmd"), s.bind("new.start", [s.b(cmd == "sample")])]))
+    }
     let provider = s.obj().with("provideTasks", s.bind("task.provide", [])).with("resolveTask", s.bind("task.resolve", []))
     s.keep(s.code().get("tasks").call("registerTaskProvider", [s.s("blood"), provider]))
     let commands = project_verbs()

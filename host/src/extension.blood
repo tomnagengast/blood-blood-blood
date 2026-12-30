@@ -71,7 +71,6 @@ priv fn dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
         "response" => response(s, a[0], a[1]),
         "workspaceSymbols" => workspace_symbols(s, a[0], a[1]),
         "flattenSymbols" => a[0].call("flat", []).call("filter", [s.global().get("Boolean")]),
-        "new" => create_project(s),
         "indexed" => {
             let ch = a[0]
             if !ch.get("closed").flag() && a[1].flag() {
