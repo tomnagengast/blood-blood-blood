@@ -7,3 +7,4 @@
 !node_modules/**
 !src/editor.cjs
 node_modules/**/*.map
+!src/testing.cjs

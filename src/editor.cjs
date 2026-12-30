@@ -18,7 +18,18 @@ function enabled() {
 exports.register = function register(context) {
   const { workspace, commands } = vscode
   const clients = new Map()
+  const suites = new Map()
   const output = vscode.window.createOutputChannel('Blood')
+
+  function discoverProjects() {
+    if (!enabled()) return
+    for (const folder of workspace.workspaceFolders ?? []) {
+      if (folder.uri.scheme !== 'file') continue
+      if (['package.blood', 'workspace.blood'].some(name => existsSync(join(folder.uri.fsPath, name)))) {
+        suites.set(folder, require('./testing.cjs').createTests(folder, compilerPath()))
+      }
+    }
+  }
 
   async function open(document) {
     if (document.languageId !== 'blood' || document.uri.scheme !== 'file' || !enabled()) return
@@ -46,6 +57,8 @@ exports.register = function register(context) {
   }
 
   async function stop() {
+    suites.forEach(suite => suite.dispose())
+    suites.clear()
     const running = [...clients.values()]
     clients.clear()
     await Promise.allSettled(running.map(client => client.dispose()))
@@ -53,6 +66,7 @@ exports.register = function register(context) {
 
   async function restart() {
     await stop()
+    discoverProjects()
     await Promise.all(workspace.textDocuments.map(open))
   }
 
@@ -68,5 +82,6 @@ exports.register = function register(context) {
     commands.registerCommand('vscode-blood.restart', restart),
     { dispose: stop },
   )
+  discoverProjects()
   workspace.textDocuments.forEach(open)
 }

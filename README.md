@@ -10,6 +10,12 @@ Install [Blood](https://github.com/anomalyco/blood/releases/tag/v0.0.28) on the 
 
 If LegacyCodeHQ Blood is enabled, it retains control of compiler features by default. To try this extension’s native integration, disable LegacyCodeHQ for the workspace and reload. Set `vscode-blood.compilerFeatures` to `off` for syntax and preview support alone.
 
+## Test Explorer
+
+Open the folder containing `package.blood` or `workspace.blood`. The Testing view groups saved tests by source file using `blood test --list --json`. Run the whole project, a file or one test from its gutter icon. Save changes before running. Discovery refreshes on save, and **Test: Refresh Tests** picks up external changes.
+
+The extension reports failures and compiler output in Test Results. Click an assertion location to jump to the failing line. Cancel a running selection from the Testing toolbar.
+
 ## Markdown preview
 
 Install the VSIX with **Extensions: Install from VSIX**. In a Remote SSH window, install it on the SSH host. Open a Markdown file containing a fenced block labeled `blood` and run **Markdown: Open Preview**.

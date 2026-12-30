@@ -14,7 +14,9 @@
   "main": "./src/extension.cjs",
   "activationEvents": [
     "onLanguage:markdown",
-    "onLanguage:blood"
+    "onLanguage:blood",
+    "workspaceContains:package.blood",
+    "workspaceContains:workspace.blood"
   ],
   "contributes": {
     "markdown.markdownItPlugins": true,
