@@ -1,0 +1,42 @@
+namespace addon
+
+pub fn V.code(s: V) -> V needs { Node } { s.get("code") }
+pub fn V.workspace(s: V) -> V needs { Node } { s.code().get("workspace") }
+pub fn V.window(s: V) -> V needs { Node } { s.code().get("window") }
+pub fn V.commands(s: V) -> V needs { Node } { s.code().get("commands") }
+pub fn V.config(s: V, uri: V) -> V needs { Node } {
+    s.workspace().call("getConfiguration", [s.s("vscode-blood"), uri])
+}
+pub fn V.setting(s: V, key: str) -> V needs { Node } {
+    s.config(s.none()).call("get", [s.s(key)])
+}
+pub fn V.keep(s: V, item: V) needs { Node } {
+    s.get("context").get("subscriptions").push(item)
+}
+pub fn V.log(s: V, message: str) needs { Node } {
+    let _ = s.get("output").call("appendLine", [s.s(message)])
+}
+pub fn V.error(s: V, message: str) -> V needs { Node } {
+    s.log(message)
+    s.window().call("showErrorMessage", [s.s("Blood: $message")])
+}
+
+priv fn activate(s: V, context: V) -> V needs { Node } {
+    let path = context.get("extensionPath").text()
+    let load = s.builtin("module").call("createRequire", [s.s("$path/package.json")])
+    s.set("code", load.invoke(s.none(), [s.s("vscode")]))
+    s.set("context", context)
+    s.set("output", s.window().call("createOutputChannel", [s.s("Blood")]))
+    s.keep(s.get("output"))
+    s.obj().with("extendMarkdownIt", s.bind("markdown", []))
+}
+
+priv fn dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
+    match action {
+        "activate" => activate(s, a[0]),
+        "markdown" => extend_markdown(s, a[0]),
+        "highlight" => highlight(s, a[0], a[1], a[2], a[3]),
+        "render" => render(s, a[0], a[1], a[2], a[3], a[4]),
+        _ => s.none(),
+    }
+}

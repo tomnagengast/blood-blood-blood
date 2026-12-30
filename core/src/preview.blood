@@ -1,0 +1,44 @@
+namespace bloodcode
+
+priv fn style(tone: syntax.Tone) -> str {
+    match tone {
+        .Keyword => "keyword",
+        .StringLit => "string",
+        .Comment => "comment",
+        .Number => "number",
+        .Type => "type",
+        .Function => "function",
+        .Constant => "literal",
+        _ => "",
+    }
+}
+
+/// Keep lexer state within one fence, including multiline tokens.
+pub fn highlight(source: str) -> str {
+    let lexer = syntax.start("blood")
+    let spans = Vec<syntax.Span>.new()
+    let result = ""
+    let first = true
+    for line in source.split("\n") {
+        if !first { result.push("\n") }
+        first = false
+        syntax.lex_line(mut lexer, line, mut spans)
+        let at = 0u64
+        for span in spans {
+            let name = style(span.tone)
+            if name == "" { continue }
+            result.push(html.escape_text(line[at..span.start].clone()))
+            result.push("<span class=\"hljs-$name\">")
+            result.push(html.escape_text(line[span.start..span.end].clone()))
+            result.push("</span>")
+            at = span.end
+        }
+        result.push(html.escape_text(line[at..line.len()].clone()))
+    }
+    result
+}
+
+test "Blood fences color names and keep markup in strings and comments inert" {
+    assert highlight("pub fn café() { let x = \"<&>\" } // 🩸\n") ==
+        "<span class=\"hljs-keyword\">pub</span> <span class=\"hljs-keyword\">fn</span> <span class=\"hljs-function\">café</span>() { <span class=\"hljs-keyword\">let</span> x = <span class=\"hljs-string\">&quot;&lt;&amp;&gt;&quot;</span> } <span class=\"hljs-comment\">// 🩸</span>\n"
+}

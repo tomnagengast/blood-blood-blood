@@ -1,1 +1,6 @@
-Workspace { members: [".", ".build/blood/pkg/syntax"] }
+Workspace {
+    members: [
+        ".", "core", "host",
+        ".build/blood/pkg/syntax", ".build/blood/pkg/html", ".build/blood/pkg/semver",
+    ]
+}

@@ -1,0 +1,28 @@
+namespace addon
+
+priv fn extend_markdown(s: V, md: V) -> V needs { Node } {
+    let options = md.get("options")
+    let renderer = md.get("renderer")
+    options.set("highlight", s.bind("highlight", [options.get("highlight")]))
+    renderer.set("render", s.bind("render", [renderer, renderer.get("render")]))
+    md
+}
+
+priv fn highlight(s: V, original: V, source: V, language: V, attrs: V) -> V needs { Node } {
+    let tag = language.text()
+    if std.text.eq_ignore_ascii_case(tag, "blood") || tag == "🩸" {
+        return s.s(bloodcode.highlight(source.text()))
+    }
+    let result = original.invoke(s.none(), [source, language, attrs])
+    if result.exists() { result } else { s.s("") }
+}
+
+priv fn render(s: V, renderer: V, original: V, tokens: V, options: V, env: V) -> V needs { Node } {
+    let result = original.invoke(renderer, [tokens, options, env])
+    let uri = env.get("currentDocument")
+    if uri.exists() && s.config(uri).call("get", [s.s("documentStyle")]).flag() {
+        let html = result.text()
+        return s.s("$html<span hidden data-blood-document></span>")
+    }
+    result
+}

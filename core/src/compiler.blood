@@ -1,0 +1,12 @@
+namespace bloodcode
+
+pub fn supported(version: str) -> bool {
+    let v = semver.Version.parse(version) catch { semver.Error { .. } => return false }
+    v.cmp_precedence(semver.Version.new(0, 0, 28)) != .Less
+}
+
+pub fn version(output: str) -> str {
+    let parts = output.trim().split(" ")
+    if parts.len() >= 2 && parts[0] == "blood" { return parts[1].clone() }
+    ""
+}

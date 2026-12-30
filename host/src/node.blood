@@ -1,0 +1,242 @@
+namespace addon
+
+/// Node-API 8 on 64-bit hosts. Handles belong to the current callback scope.
+/// Long-lived state lives in objects captured by bound callbacks, never in raw handles.
+pub extern service Node {
+    @c_symbol("blood_dispatch")
+    fn dispatch() -> std.ffi.CFn<fn(u64, u64) -> u64>
+    fn function(env: u64, name: [u8], cb: std.ffi.CFn<fn(u64, u64) -> u64>, data: u64, mut out: u64) -> u32 = "napi_create_function"
+    fn args(env: u64, info: u64, mut count: u64, @ptr mut values: [u64], mut receiver: u64, mut data: u64) -> u32 = "napi_get_cb_info"
+    fn clear_exception(env: u64, mut out: u64) -> u32 = "napi_get_and_clear_last_exception"
+    fn global(env: u64, mut out: u64) -> u32 = "napi_get_global"
+    fn kind(env: u64, handle: u64, mut out: u32) -> u32 = "napi_typeof"
+    fn equal(env: u64, left: u64, right: u64, mut out: bool) -> u32 = "napi_strict_equals"
+    fn object(env: u64, mut out: u64) -> u32 = "napi_create_object"
+    fn array(env: u64, mut out: u64) -> u32 = "napi_create_array"
+    fn undefined(env: u64, mut out: u64) -> u32 = "napi_get_undefined"
+    fn string(env: u64, value: [u8], mut out: u64) -> u32 = "napi_create_string_utf8"
+    fn number(env: u64, value: u32, mut out: u64) -> u32 = "napi_create_uint32"
+    fn boolean(env: u64, value: bool, mut out: u64) -> u32 = "napi_get_boolean"
+    fn size(env: u64, value: u64, buf: u64, len: u64, mut out: u64) -> u32 = "napi_get_value_string_utf16"
+    fn text(env: u64, value: u64, mut buf: [u8], mut out: u64) -> u32 = "napi_get_value_string_utf8"
+    fn uint(env: u64, value: u64, mut out: u32) -> u32 = "napi_get_value_uint32"
+    fn flag(env: u64, value: u64, mut out: bool) -> u32 = "napi_get_value_bool"
+    fn get(env: u64, obj: u64, key: u64, mut out: u64) -> u32 = "napi_get_property"
+    fn set(env: u64, obj: u64, key: u64, value: u64) -> u32 = "napi_set_property"
+    fn at(env: u64, obj: u64, i: u32, mut out: u64) -> u32 = "napi_get_element"
+    fn put(env: u64, obj: u64, i: u32, value: u64) -> u32 = "napi_set_element"
+    fn call(env: u64, recv: u64, method: u64, len: u64, @ptr args: [u64], mut out: u64) -> u32 = "napi_call_function"
+    fn construct(env: u64, ctor: u64, len: u64, @ptr args: [u64], mut out: u64) -> u32 = "napi_new_instance"
+}
+
+@derive(Copy)
+pub struct V {
+    env: u64
+    raw: u64
+}
+
+pub fn V.none(v: V) -> V needs { Node } {
+    let raw = 0u64
+    let _ = Node.undefined(v.env, mut raw)
+    V { env: v.env, raw }
+}
+
+pub fn V.global(v: V) -> V needs { Node } {
+    let raw = 0u64
+    let _ = Node.global(v.env, mut raw)
+    V { env: v.env, raw }
+}
+
+pub fn V.kind(v: V) -> u32 needs { Node } {
+    let kind = 0u32
+    if v.raw != 0 { let _ = Node.kind(v.env, v.raw, mut kind) }
+    kind
+}
+
+pub fn V.exists(v: V) -> bool needs { Node } { v.kind() > 1 }
+pub fn V.is_function(v: V) -> bool needs { Node } { v.kind() == 7 }
+
+pub fn V.same(a: V, b: V) -> bool needs { Node } {
+    let same = false
+    let _ = Node.equal(a.env, a.raw, b.raw, mut same)
+    same
+}
+
+pub fn V.obj(v: V) -> V needs { Node } {
+    let raw = 0u64
+    let _ = Node.object(v.env, mut raw)
+    V { env: v.env, raw }
+}
+
+pub fn V.list(v: V, values: [V]) -> V needs { Node } {
+    let raw = 0u64
+    let _ = Node.array(v.env, mut raw)
+    for i in 0..values.len() { let _ = Node.put(v.env, raw, i.to_u32(), values[i].raw) }
+    V { env: v.env, raw }
+}
+
+pub fn V.s(v: V, text: str) -> V needs { Node } {
+    let raw = 0u64
+    let _ = Node.string(v.env, text, mut raw)
+    V { env: v.env, raw }
+}
+
+pub fn V.n(v: V, number: u64) -> V needs { Node } {
+    let raw = 0u64
+    let _ = Node.number(v.env, number.to_u32(), mut raw)
+    V { env: v.env, raw }
+}
+
+pub fn V.b(v: V, flag: bool) -> V needs { Node } {
+    let raw = 0u64
+    let _ = Node.boolean(v.env, flag, mut raw)
+    V { env: v.env, raw }
+}
+
+pub fn V.text(v: V) -> str needs { Node } {
+    let size = 0u64
+    if Node.size(v.env, v.raw, 0, 0, mut size) != 0 || size == 0 { return "" }
+    let buf = std.bytes.Bytes.zeroed(size * 3 + 1)
+    let len = 0u64
+    if Node.text(v.env, v.raw, mut buf.slice_mut(0, buf.len()), mut len) != 0 { return "" }
+    buf.resize(len, 0)
+    std.bytes.Bytes.into_str(move buf) catch { std.Malformed { .. } => "" }
+}
+
+pub fn V.number(v: V) -> u64 needs { Node } {
+    let out = 0u32
+    let _ = Node.uint(v.env, v.raw, mut out)
+    out.to_u64()
+}
+
+pub fn V.flag(v: V) -> bool needs { Node } {
+    let out = false
+    let _ = Node.flag(v.env, v.raw, mut out)
+    out
+}
+
+pub fn V.get(v: V, key: str) -> V needs { Node } {
+    if !v.exists() { return v.none() }
+    let raw = 0u64
+    if Node.get(v.env, v.raw, v.s(key).raw, mut raw) != 0 { return v.none() }
+    V { env: v.env, raw }
+}
+
+pub fn V.set(v: V, key: str, value: V) needs { Node } {
+    let _ = Node.set(v.env, v.raw, v.s(key).raw, value.raw)
+}
+
+pub fn V.with(v: V, key: str, value: V) -> V needs { Node } {
+    v.set(key, value)
+    v
+}
+
+pub fn V.at(v: V, i: u64) -> V needs { Node } {
+    if !v.exists() { return v.none() }
+    let raw = 0u64
+    if Node.at(v.env, v.raw, i.to_u32(), mut raw) != 0 { return v.none() }
+    V { env: v.env, raw }
+}
+
+pub fn V.count(v: V) -> u64 needs { Node } { v.get("length").number() }
+
+pub fn V.push(v: V, item: V) needs { Node } {
+    let _ = Node.put(v.env, v.raw, v.count().to_u32(), item.raw)
+}
+
+priv fn handles(args: [V]) -> Vec<u64> {
+    let result = Vec.with_capacity<u64>(args.len())
+    for arg in args { result.push(arg.raw) }
+    result
+}
+
+pub fn V.invoke(f: V, receiver: V, args: [V]) -> V needs { Node } {
+    if !f.is_function() { return f.none() }
+    let raw = 0u64
+    let status = Node.call(f.env, receiver.raw, f.raw, args.len(), handles(args), mut raw)
+    if status != 0 { return f.none() }
+    V { env: f.env, raw }
+}
+
+pub fn V.call(v: V, name: str, args: [V]) -> V needs { Node } {
+    v.get(name).invoke(v, args)
+}
+
+pub fn V.make(ctor: V, args: [V]) -> V needs { Node } {
+    let raw = 0u64
+    if Node.construct(ctor.env, ctor.raw, args.len(), handles(args), mut raw) != 0 { return ctor.none() }
+    V { env: ctor.env, raw }
+}
+
+pub fn V.bind(state: V, action: str, args: [V]) -> V needs { Node } {
+    let raw = 0u64
+    let _ = Node.function(state.env, action, Node.dispatch(), 0, mut raw)
+    let callback = V { env: state.env, raw }
+    let bound: Vec<V> = [state, state.s(action)]
+    for arg in args { bound.push(arg) }
+    callback.call("bind", bound)
+}
+
+pub fn V.builtin(v: V, name: str) -> V needs { Node } {
+    v.global().get("process").call("getBuiltinModule", [v.s(name)])
+}
+
+@c_fn("blood_dispatch")
+pub fn callback(env: u64, info: u64) -> u64 {
+    provide { Node } {
+        let raw: [u64; 16] = [0; 16]
+        let count = 16u64
+        let receiver = 0u64
+        let data = 0u64
+        if Node.args(env, info, mut count, mut raw, mut receiver, mut data) != 0 || count == 0 { return 0 }
+        let state = V { env, raw: receiver }
+        let args: [V; 15] = [state.none(); 15]
+        let cap = if count > 16 { 16u64 } else { count }
+        for i in 1..cap { args[i - 1] = V { env, raw: raw[i] } }
+        dispatch(state, V { env, raw: raw[0] }.text(), args).raw
+    }
+}
+
+@export("napi_register_module_v1")
+pub fn install(env: u64, exports: u64) -> u64 {
+    provide { Node } {
+        let target = V { env, raw: exports }
+        let state = target.obj()
+        target.set("activate", state.bind("activate", []))
+        target.set("deactivate", state.bind("deactivate", []))
+        exports
+    }
+}
+
+pub fn V.strings(v: V, words: [str]) -> V needs { Node } {
+    let values = v.list([])
+    for word in words { values.push(v.s(word)) }
+    values
+}
+
+pub fn V.json(v: V) -> str needs { Node } {
+    v.global().get("JSON").call("stringify", [v]).text()
+}
+
+pub fn V.parse(v: V, source: str) -> V needs { Node } {
+    let parsed = v.global().get("JSON").call("parse", [v.s(source)])
+    if !parsed.exists() {
+        let ignored = 0u64
+        let _ = Node.clear_exception(v.env, mut ignored)
+    }
+    parsed
+}
+
+pub fn V.promise(v: V) -> V needs { Node } {
+    v.global().get("Promise").call("withResolvers", [])
+}
+
+pub fn V.map(v: V) -> V needs { Node } { v.global().get("Map").make([]) }
+
+pub fn V.values(v: V) -> V needs { Node } {
+    v.global().get("Array").call("from", [v.call("values", [])])
+}
+
+pub fn V.is_list(v: V) -> bool needs { Node } {
+    v.global().get("Array").call("isArray", [v]).flag()
+}

@@ -1,0 +1,9 @@
+Package {
+    name: "bloodcode"
+    deps: [
+        Dep { name: "syntax" },
+        Dep { name: "html" },
+        Dep { name: "semver" },
+    ]
+    caps: []
+}

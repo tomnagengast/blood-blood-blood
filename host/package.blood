@@ -1,0 +1,7 @@
+Package {
+    name: "addon"
+    entry: "addon.install"
+    deps: [Dep { name: "bloodcode" }]
+    caps: []
+    ffi: Ffi { symbols: ["napi_*", "blood_dispatch"] }
+}
