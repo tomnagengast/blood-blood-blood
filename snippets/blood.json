@@ -1,0 +1,22 @@
+{
+  "Public function": {
+    "prefix": "pubfn",
+    "body": ["pub fn ${1:name}(${2:value}: ${3:i64}) -> ${4:i64} {", "\t${0:$2}", "}"]
+  },
+  "Test": {
+    "prefix": "test",
+    "body": ["test \"${1:description}\" {", "\tassert ${0:true}", "}"]
+  },
+  "Public struct": {
+    "prefix": "pubstruct",
+    "body": ["pub struct ${1:Point} {", "\tpub ${2:x}: ${3:i64},", "\t$0", "}"]
+  },
+  "Match an option": {
+    "prefix": "matchopt",
+    "body": ["match ${1:option} {", "\t.Some(${2:value}) => ${3:$2},", "\t.None => ${0:return},", "}"]
+  },
+  "Host entry point": {
+    "prefix": "main",
+    "body": ["pub fn main() {", "\tprovide { std.sys.Host } {", "\t\t$0", "\t}", "}"]
+  }
+}

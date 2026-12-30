@@ -3,20 +3,24 @@
   "publisher": "tomnagengast",
   "displayName": "Blood Blood Blood",
   "description": "Blood language support for VS Code, written in Blood, for those who love Blood.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "repository": "https://github.com/tomnagengast/vscode-blood.git",
   "engines": {
-    "vscode": "^1.95.0"
+    "vscode": "^1.105.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Debuggers",
+    "Testing",
+    "Snippets"
   ],
-  "main": "./src/extension.cjs",
+  "main": "./dist/extension.node",
   "activationEvents": [
     "onLanguage:markdown",
     "onLanguage:blood",
     "workspaceContains:package.blood",
-    "workspaceContains:workspace.blood"
+    "workspaceContains:workspace.blood",
+    "onDebugResolve:blood"
   ],
   "contributes": {
     "markdown.markdownItPlugins": true,
@@ -47,6 +51,12 @@
           ],
           "default": "auto",
           "description": "Start compiler features automatically unless LegacyCodeHQ Blood is enabled. Choose off for grammar and Markdown support only."
+        },
+        "vscode-blood.lldbDapPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Absolute path to lldb-dap on the workspace host. Leave empty for automatic detection."
         }
       }
     },
@@ -54,10 +64,13 @@
       {
         "id": "blood",
         "aliases": [
-          "Blood"
+          "Blood",
+          "blood",
+          "🩸"
         ],
         "extensions": [
-          ".blood"
+          ".blood",
+          ".🩸"
         ],
         "configuration": "./dist/language-configuration.json"
       }
@@ -103,13 +116,92 @@
         "command": "vscode-blood.run",
         "title": "Run Project",
         "category": "Blood",
-        "enablement": "isWorkspaceTrusted"
+        "enablement": "isWorkspaceTrusted",
+        "icon": "$(play)"
       },
       {
         "command": "vscode-blood.callers",
         "title": "Find Direct Callers",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "vscode-blood.dependencies",
+        "title": "Show Dependency Graph",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "vscode-blood.syntax",
+        "title": "Inspect Syntax at Cursor",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted && editorLangId == blood"
+      },
+      {
+        "command": "vscode-blood.guide",
+        "title": "Browse Local Guides",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "vscode-blood.packages",
+        "title": "Browse Blood Packages",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "vscode-blood.toolchains",
+        "title": "Pin Project Toolchain",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "vscode-blood.status",
+        "title": "Show Project Status",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "vscode-blood.output",
+        "title": "Show Output",
+        "category": "Blood"
+      },
+      {
+        "command": "vscode-blood.ai",
+        "title": "Manage AI Tools for This Workspace",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "vscode-blood.bench",
+        "title": "Run Benchmarks",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "vscode-blood.profile",
+        "title": "Profile Project",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "vscode-blood.debug",
+        "title": "Debug Project",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "vscode-blood.rewrite",
+        "title": "Preview Compiler Rewrite",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "vscode-blood.testImpact",
+        "title": "Run Tests Reaching Active File",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted && editorLangId == blood"
       }
     ],
     "problemMatchers": [
@@ -132,24 +224,130 @@
           "message": 6
         }
       }
-    ]
+    ],
+    "snippets": [
+      {
+        "language": "blood",
+        "path": "./snippets/blood.json"
+      }
+    ],
+    "mcpServerDefinitionProviders": [
+      {
+        "id": "blood",
+        "label": "Blood project tools"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "blood",
+        "label": "Blood (LLDB)",
+        "languages": [
+          "blood"
+        ],
+        "initialConfigurations": [
+          {
+            "type": "blood",
+            "request": "launch",
+            "name": "Debug Blood"
+          }
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "entry": {
+                "type": "string",
+                "description": "Blood entry symbol. Defaults to the project entry."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "cwd": {
+                "type": "string"
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "default": false
+              }
+            }
+          }
+        }
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "vscode-blood.run",
+          "when": "editorLangId == blood && isWorkspaceTrusted && config.vscode-blood.compilerFeatures != off",
+          "group": "navigation@1"
+        },
+        {
+          "command": "vscode-blood.debug",
+          "when": "editorLangId == blood && isWorkspaceTrusted && config.vscode-blood.compilerFeatures != off",
+          "group": "navigation@2"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "vscode-blood.callers",
+          "when": "editorLangId == blood && isWorkspaceTrusted && config.vscode-blood.compilerFeatures != off",
+          "group": "blood@1"
+        },
+        {
+          "command": "vscode-blood.syntax",
+          "when": "editorLangId == blood && isWorkspaceTrusted && config.vscode-blood.compilerFeatures != off",
+          "group": "blood@2"
+        },
+        {
+          "command": "vscode-blood.testImpact",
+          "when": "editorLangId == blood && isWorkspaceTrusted && config.vscode-blood.compilerFeatures != off",
+          "group": "blood@3"
+        }
+      ]
+    }
   },
   "scripts": {
     "build": "sh build.sh",
-    "test": "node --test test/*.test.cjs",
-    "package": "npm run build && npm test && vsce package --skip-license"
+    "test": "sh build.sh test",
+    "package": "sh build.sh package"
   },
   "devDependencies": {
-    "@vscode/vsce": "^4.1.1",
-    "markdown-it": "^15.3.0"
-  },
-  "dependencies": {
-    "vscode-languageclient": "^9.0.1"
+    "@vscode/vsce": "^4.1.1"
   },
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
       "description": "Syntax highlighting and Markdown previews work without trust. Compiler commands require a trusted workspace."
+    },
+    "virtualWorkspaces": {
+      "supported": "limited",
+      "description": "Syntax highlighting and Markdown preview work in virtual workspaces. Project commands need files on the workspace host."
     }
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "keywords": [
+    "blood",
+    "tree-sitter",
+    "mcp",
+    "debugging",
+    "markdown"
+  ],
+  "galleryBanner": {
+    "color": "#201621",
+    "theme": "dark"
+  },
+  "homepage": "https://github.com/tomnagengast/vscode-blood#readme",
+  "bugs": {
+    "url": "https://github.com/tomnagengast/vscode-blood/issues"
   }
 }
