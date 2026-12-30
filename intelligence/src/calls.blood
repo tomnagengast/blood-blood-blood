@@ -1,0 +1,181 @@
+namespace insight
+
+@derive(std.Json)
+priv struct Parameter {
+    label: str,
+}
+
+@derive(std.Json)
+priv struct Signature {
+    label: str,
+    documentation: str,
+    parameters: Vec<Parameter>,
+}
+
+@derive(std.Json)
+priv struct SignatureHelp {
+    signatures: Vec<Signature>,
+    @std.Json(rename: "activeSignature") active_signature: u64 = 0,
+    @std.Json(rename: "activeParameter") active_parameter: u64,
+}
+
+@derive(std.Json)
+priv struct Hint {
+    position: Position,
+    label: str,
+    kind: u64,
+    @std.Json(rename: "paddingLeft") padding_left: bool = false,
+    @std.Json(rename: "paddingRight") padding_right: bool = false,
+}
+
+priv fn instance(idx: Index, d: Document, dot: u64) -> bool {
+    if dot <= 1 || d.s.word(dot) != "." { return false }
+    if d.s.word(dot - 1) == ")" || !primitive(d.s, dot - 1).is_empty() { return true }
+    let .Some(t) = resolve(idx, d, dot - 1, 0) else { return false }
+    let .Some(e) = entry(idx, t) else { return false }
+    match e.kind {
+        .Variable | .Parameter | .Property | .Constant | .Variant => true,
+        _ => false,
+    }
+}
+
+// The same signature supplies parameter labels for help, snippets and inlay hints.
+priv fn signature(text: str, doc: str, instance_call: bool) -> Signature {
+    let s = scan(text)
+    let params: Vec<Parameter> = []
+    let label = text.clone()
+    for open in 1..s.len() {
+        if s.word(open) != "(" { continue }
+        let names = s.labels(open)
+        let parts: Vec<str> = []
+        for n in 0..names.len() {
+            if n == 0 && instance_call { continue }
+            let at = names[n]
+            let start = if binder(s.word(at - 1)) { at - 1 } else { at }
+            let end = if n + 1 < names.len() {
+                let next = names[n + 1]
+                if binder(s.word(next - 1)) { next - 1 } else { next }
+            } else { s.end(open) }
+            if s.word(end - 1) == "," { end -= 1 }
+            let part = s.slice(start, end)
+            parts.push(part.clone())
+            params.push(Parameter { label: part })
+        }
+        if instance_call && s.end(open) < s.len() {
+            let a = s.tokens[open].hi
+            let b = s.tokens[s.end(open)].lo
+            label = "${text[..a]}${std.text.join(parts, ", ")}${text[b..]}"
+        }
+        break
+    }
+    Signature { label, documentation: doc.clone(), parameters: params }
+}
+
+priv fn param_name(label: str) -> str {
+    let cut = label.find(":") ?? label.len()
+    let part = label[..cut].trim()
+    let space = part.rfind(" ") ?? part.len()
+    if space < part.len() { part[space + 1..].clone() } else { part }
+}
+
+priv fn call_signature(idx: Index, d: Document, open: u64) -> Option<Signature> {
+    let at = d.s.callee(open)
+    if at == 0 || d.defs.contains(at) { return .None }
+    let .Some(t) = resolve(idx, d, at, 0) else { return .None }
+    let .Some(e) = entry(idx, t) else { return .None }
+    if e.kind != .Function && e.kind != .Method && e.kind != .Variant { return .None }
+    .Some(signature(e.signature, e.doc, instance(idx, d, at - 1)))
+}
+
+priv fn arguments(s: Source, open: u64, stop: u64) -> Vec<u64> {
+    let args: Vec<u64> = [open + 1]
+    let i = open + 1
+    while i < stop && i < s.len() {
+        if s.word(i) == "," { args.push(i + 1) }
+        if s.word(i) == "<" {
+            let next = s.skip_angles(i)
+            if next > i { i = next; continue }
+        }
+        i = s.after(i)
+    }
+    args
+}
+
+priv fn signature_help(idx: Index, d: Document, pos: Position) -> str {
+    let next = d.s.next_at(pos)
+    let open = next - 1
+    if d.s.word(open) != "(" {
+        if d.s.word(open) == ")" && d.s.tokens[open].mate != 0 { open = d.s.tokens[open].mate }
+        open = d.s.tokens[open].parent
+    }
+    while open != 0 {
+        if call_signature(idx, d, open) is .Some(sig) {
+            let args = arguments(d.s, open, next)
+            let active = args.len() - 1
+            let arg = args[active]
+            if d.s.word(arg + 1) == ":" {
+                for i in 0..sig.parameters.len() {
+                    if param_name(sig.parameters[i].label) == d.s.word(arg) { active = i; break }
+                }
+            }
+            if !sig.parameters.is_empty() { active = std.num.min(active, sig.parameters.len() - 1) }
+            return std.json.encode(SignatureHelp { signatures: [sig], active_parameter: active })
+        }
+        open = d.s.tokens[open].parent
+    }
+    "null"
+}
+
+priv fn inside(range: Range, pos: Position) -> bool {
+    !before(pos, range.start) && before(pos, range.end)
+}
+
+priv fn inlay_hints(idx: Index, d: Document, range: Range) -> str {
+    let hints: Vec<Hint> = []
+    for i in 1..d.s.len() {
+        let span = d.s.tokens[i].span
+        if !before(span.start, range.end) { break }
+        if d.s.word(i) == "(" {
+            let end = d.s.end(i)
+            if end < d.s.len() && before(d.s.tokens[end].span.end, range.start) { continue }
+            let .Some(sig) = call_signature(idx, d, i) else { continue }
+            let args = arguments(d.s, i, end)
+            for j in 0..std.num.min(args.len(), sig.parameters.len()) {
+                let arg = args[j]
+                if arg >= end || !inside(range, d.s.tokens[arg].span.start) { continue }
+                let name = param_name(sig.parameters[j].label)
+                if name == "_" || name == "self" || name == d.s.word(arg) || d.s.word(arg + 1) == ":" { continue }
+                hints.push(Hint { position: d.s.tokens[arg].span.start, label: "$name:", kind: 2, padding_right: true })
+            }
+        } else if inside(range, span.end) && d.defs.get_view(i) is .Some(e) {
+            if e.kind != .Variable || !e.ty.is_empty() || e.value == 0 { continue }
+            let ty = type_of(idx, Target { key: d.uri.clone(), at: i }, 0)
+            if !ty.is_empty() { hints.push(Hint { position: span.end, label: ": $ty", kind: 1 }) }
+        }
+    }
+    std.json.encode(hints)
+}
+
+@derive(std.Json)
+priv struct Markup {
+    kind: str = "markdown",
+    value: str,
+}
+
+@derive(std.Json)
+priv struct Hover {
+    contents: Markup,
+    range: Range,
+}
+
+priv fn hover(idx: Index, d: Document, at: u64, t: Target) -> str {
+    let .Some(e) = entry(idx, t) else { return "null" }
+    let label = e.signature.clone()
+    if e.kind == .Variable && e.ty.is_empty() {
+        let ty = type_of(idx, t, 0)
+        if !ty.is_empty() { label.push(": $ty") }
+    }
+    let value = "~~~blood\n$label\n~~~"
+    if !e.doc.is_empty() { value.push("\n\n${e.doc}") }
+    std.json.encode(Hover { contents: Markup { value }, range: d.s.tokens[at].span })
+}

@@ -1,7 +1,7 @@
 namespace insight
 
 // The key is the owning document URI, or the compiler map path for a read-only item.
-@derive(Eq)
+@derive(Eq, Hash)
 priv struct Target {
     key: str,
     at: u64 = 0,

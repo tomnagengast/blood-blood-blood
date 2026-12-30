@@ -42,6 +42,7 @@ priv struct Entry {
     value: u64 = 0,
     first: u64 = 0,
     until: u64 = 0,
+    start: u64 = 0,
     last: u64 = 0,
     file: str = "",
 }
@@ -209,7 +210,7 @@ priv fn Document.item(mut d: Document, start: u64, tag: Kind) {
     let last = if block && until < d.s.len() { until } else { until - 1 }
     let def = Entry {
         kind, path: path.clone(), signature: d.s.slice(first, body), doc: d.s.docs(first),
-        ty: d.s.annotation(next), value: if expression { body + 1 } else { 0 }, last,
+        start: first, ty: d.s.annotation(next), value: if expression { body + 1 } else { 0 }, last,
     }
     bind(mut d, at, move def)
     if args > at + 1 {

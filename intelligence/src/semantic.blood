@@ -1,0 +1,58 @@
+namespace insight
+
+// Token indices follow the legend advertised by the host.
+priv fn semantic_kind(kind: Kind) -> u64 {
+    match kind {
+        .Namespace => 0, .Type => 1, .Struct => 2, .Enum => 3, .Interface => 4,
+        .Function | .Test => 5, .Method => 6, .Parameter => 7, .Variable | .Constant => 8,
+        .Property => 9, .Variant => 10, .Generic => 11,
+    }
+}
+
+priv fn semantic_token(idx: Index, d: Document, at: u64) -> Option<(u64, u64)> {
+    if d.s.name(at) {
+        if resolve(idx, d, at, 0) is .Some(t) && entry(idx, t) is .Some(e) {
+            let flags = if d.defs.contains(at) { 1u64 } else { 0u64 }
+            if e.kind == .Constant || e.kind == .Variant { flags += 2 }
+            return .Some((semantic_kind(e.kind), flags))
+        }
+        if d.s.word(d.s.path_head(at) - 1) == "namespace" { return .Some((0, 1)) }
+        if d.s.word(at + 1) == "." { return .Some((0, 0)) }
+    }
+    match d.s.tokens[at].tone {
+        .Type => .Some((1, 0)),
+        .Function => .Some((if d.s.word(at - 1) == "." { 6 } else { 5 }, 0)),
+        .Parameter => .Some((7, 0)),
+        .Variable => .Some((8, 0)),
+        .Constant => .Some((8, 2)),
+        .Property => .Some((9, 0)),
+        .Keyword => .Some((12, 0)),
+        .StringLit => .Some((13, 0)),
+        .Comment => .Some((14, 0)),
+        .Number => .Some((15, 0)),
+        .Operator => .Some((16, 0)),
+        _ => .None,
+    }
+}
+
+@derive(std.Json)
+priv struct SemanticTokens {
+    data: Vec<u64>,
+}
+
+priv fn semantic_tokens(idx: Index, d: Document) -> str {
+    let data: Vec<u64> = []
+    let prev = Position { line: 0, character: 0 }
+    for at in 1..d.s.len() {
+        let .Some((kind, flags)) = semantic_token(idx, d, at) else { continue }
+        let span = d.s.tokens[at].span
+        let start = span.start
+        data.push(start.line - prev.line)
+        data.push(if start.line == prev.line { start.character - prev.character } else { start.character })
+        data.push(span.end.character - start.character)
+        data.push(kind)
+        data.push(flags)
+        prev = start
+    }
+    std.json.encode(SemanticTokens { data })
+}

@@ -6,12 +6,29 @@ pub fn handle(idx: Index, method: str, params_json: str) -> str {
 }
 
 priv fn request(idx: Index, method: str, params: std.json.Cursor) -> str fails { std.json.Bad } {
+    if method == "workspace/symbol" { return workspace_symbols(idx, params.str_or("query", "")?) }
+    if method == "callHierarchy/incomingCalls" || method == "callHierarchy/outgoingCalls" {
+        return hierarchy(idx, method, params)?
+    }
     let uri = params.field("textDocument")?.field("uri")?.as_str()?
     let .Some(d) = idx.docs.get_view(uri) else { return "null" }
+    if method == "textDocument/codeAction" { return actions(idx, d, params)? }
+    if method == "textDocument/documentSymbol" { return document_symbols(d) }
+    if method == "textDocument/semanticTokens/full" { return semantic_tokens(idx, d) }
+    if method == "textDocument/inlayHint" {
+        let range = if params.opt_field("range")? is .Some(r) { r.decode<Range>()? } else {
+            Range { start: Position { line: 0, character: 0 }, end: Position { line: std.u64.MAX, character: 0 } }
+        }
+        return inlay_hints(idx, d, range)
+    }
     let pos = params.field("position")?.decode<Position>()?
+    if method == "textDocument/completion" { return completion(idx, d, pos) }
+    if method == "textDocument/signatureHelp" { return signature_help(idx, d, pos) }
     let at = d.s.token_at(pos)
     let .Some(t) = resolve(idx, d, at, 0) else { return "null" }
     match method {
+        "textDocument/prepareCallHierarchy" => prepare_calls(idx, t),
+        "textDocument/hover" => hover(idx, d, at, t),
         "textDocument/definition" => definition(idx, t),
         "textDocument/typeDefinition" => {
             let .Some(ty) = type_target(idx, d, t) else { return "null" }
@@ -20,7 +37,9 @@ priv fn request(idx: Index, method: str, params: std.json.Cursor) -> str fails {
         "textDocument/implementation" => implementations(idx, t),
         "textDocument/documentHighlight" => highlights(idx, d, at, t),
         "textDocument/references" => {
-            let include = params.field("context")?.bool_or("includeDeclaration", true) ?? true
+            let include = if params.opt_field("context")? is .Some(ctx) {
+                ctx.bool_or("includeDeclaration", true) ?? true
+            } else { true }
             references(idx, t, include)
         },
         "textDocument/prepareRename" => {

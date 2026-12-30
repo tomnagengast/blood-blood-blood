@@ -1,0 +1,165 @@
+namespace insight
+
+priv struct Candidate {
+    kind: Kind,
+    detail: str,
+    doc: str = "",
+}
+
+@derive(std.Json)
+priv struct Completion {
+    label: str,
+    kind: u64,
+    detail: str,
+    documentation: str,
+    @std.Json(rename: "sortText") sort_text: str,
+    @std.Json(rename: "insertText") insert_text: str,
+    @std.Json(rename: "insertTextFormat") insert_text_format: u64,
+}
+
+@derive(std.Json)
+priv struct CompletionList {
+    @std.Json(rename: "isIncomplete") is_incomplete: bool,
+    items: Vec<Completion>,
+}
+
+priv fn completion_kind(kind: Kind) -> u64 {
+    match kind {
+        .Method => 2, .Function | .Test => 3, .Property => 5, .Variable | .Parameter => 6,
+        .Type => 7, .Interface => 8, .Namespace => 9, .Enum => 13, .Variant => 20,
+        .Constant => 21, .Struct => 22, .Generic => 25,
+    }
+}
+
+priv fn suggest(mut pool: Map<str, Candidate>, name: str, e: Entry) {
+    if pool.contains(name) { return }
+    pool.insert(name.clone(), Candidate { kind: e.kind, detail: e.signature.clone(), doc: e.doc.clone() })
+}
+
+priv fn module_name(mut pool: Map<str, Candidate>, name: str) {
+    if name.is_empty() || pool.contains(name) { return }
+    pool.insert(name.clone(), Candidate { kind: .Namespace, detail: "namespace $name" })
+}
+
+priv fn collect(mut pool: Map<str, Candidate>, owner: str, e: Entry, dynamic: bool) {
+    let skip = if owner.is_empty() { 0u64 } else { owner.len() + 1 }
+    if e.path.len() <= skip { return }
+    let name = e.path[skip..].clone()
+    if name.contains(".") {
+        if !dynamic { module_name(mut pool, name[..name.find(".") ?? name.len()].clone()) }
+        return
+    }
+    if dynamic && e.kind != .Property {
+        if e.kind != .Method && e.kind != .Function { return }
+        let sig = scan(e.signature)
+        let first = 0u64
+        for i in 1..sig.len() {
+            if sig.word(i) == "(" { first = i + 1; break }
+        }
+        if binder(sig.word(first)) { first += 1 }
+        let ty = leaf(nominal(sig.annotation(first + 1)))
+        if ty != leaf(owner) && ty != "Self" && !(owner == "std.text" && ty == "str") { return }
+    }
+    suggest(mut pool, name, e)
+}
+
+priv fn members(idx: Index, mut pool: Map<str, Candidate>, owner: str, dynamic: bool) {
+    let prefix = if owner.is_empty() { "" } else { "$owner." }
+    idx.globals.for_each_prefix(prefix) { _key, hits =>
+        if hits.len() == 1 && entry(idx, hits[0]) is .Some(e) { collect(mut pool, owner, e, dynamic) }
+    }
+    if !prefix.is_empty() {
+        idx.library.for_each_prefix(prefix) { _key, e =>
+            if !covered(idx, e) { collect(mut pool, owner, e, dynamic) }
+        }
+    }
+}
+
+priv fn candidates(idx: Index, d: Document, at: u64, dynamic: bool) -> Map<str, Candidate> {
+    let pool: Map<str, Candidate> = Map.new()
+    if at > 1 && d.s.word(at - 1) == "." {
+        let dot = at - 1
+        let ty = receiver(idx, d, dot, 0)
+        if ty == "str" {
+            members(idx, mut pool, "std.text", true)
+        } else if !ty.is_empty() {
+            members(idx, mut pool, qualified(d.ns, ty), dynamic)
+            members(idx, mut pool, ty, dynamic)
+            if !ty.contains(".") { members(idx, mut pool, "std.$ty", dynamic) }
+        } else if d.s.name(dot - 1) && !dynamic {
+            let path = d.s.path(d.s.path_head(dot - 1), dot - 1)
+            members(idx, mut pool, path, false)
+            members(idx, mut pool, qualified(d.ns, path), false)
+        }
+        return pool
+    }
+    for name in d.by_name.keys_view() {
+        let .Some(t) = local(d, name, at) else { continue }
+        if entry(idx, t) is .Some(e) { suggest(mut pool, name, e) }
+    }
+    members(idx, mut pool, d.ns, false)
+    if !d.ns.is_empty() { members(idx, mut pool, "", false) }
+    module_name(mut pool, "std")
+    for name in ["Vec", "Map", "Set", "Option", "Result", "Box", "Ordering", "NotFound"] {
+        if idx.library.get_str("std.$name") is .Some(e) { suggest(mut pool, name, e) }
+    }
+    pool
+}
+
+priv fn snippet(name: str, signature_text: str, dynamic: bool) -> str {
+    let sig = signature(signature_text, "", dynamic)
+    let args: Vec<str> = []
+    for param in sig.parameters {
+        if param.label.contains("=") { break }
+        let binding = if param.label.starts_with("move ") { "move " } else if param.label.starts_with("mut ") { "mut " } else { "" }
+        args.push("$binding$${${args.len() + 1}:${param_name(param.label)}}")
+    }
+    "$name(${std.text.join(args, ", ")})$$0"
+}
+
+priv fn prefix_at(word: str, units: u64) -> str {
+    if std.text.is_ascii(word) { return word[..std.num.min(units, word.len())].clone() }
+    let i = 0u64
+    let width = 0u64
+    while i < word.len() && width < units {
+        let b = word.byte(i)
+        width += if b >= 240 { 2 } else { 1 }
+        i += 1
+        while i < word.len() && !word.is_char_boundary(i) { i += 1 }
+    }
+    word[..i].clone()
+}
+
+priv fn completion(idx: Index, d: Document, pos: Position) -> str {
+    let at = d.s.next_at(pos)
+    let prev = at - 1
+    let prefix = ""
+    let span = d.s.tokens[prev].span
+    if prev > 0 && !before(span.end, pos) {
+        let tone = d.s.tokens[prev].tone
+        if tone == .Comment || tone == .StringLit { return "null" }
+        if d.s.name(prev) || tone == .Keyword {
+            prefix = prefix_at(d.s.word(prev), pos.character - span.start.character)
+            at = prev
+        }
+    }
+    let dynamic = instance(idx, d, at - 1)
+    let pool = candidates(idx, d, at, dynamic)
+    let matcher = fuzzy.Matcher.new(.Smart)
+    let limit = 128u64
+    let ranked = matcher.rank_lines(prefix, pool.keys_view(), limit, .Fuzzy)
+    let items: Vec<Completion> = []
+    let call_follows = d.s.word(d.s.next_at(pos)) == "("
+    for r in ranked {
+        let name = pool.keys_view()[r.index]
+        let c = pool.values_view()[r.index]
+        let call = !call_follows && (c.kind == .Method || c.kind == .Function)
+        let insert = if call { snippet(name, c.detail, dynamic) } else { name.clone() }
+        let kind = if dynamic && c.kind == .Function { Kind.Method } else { c.kind }
+        items.push(Completion {
+            label: name.clone(), kind: completion_kind(kind), detail: c.detail.clone(), documentation: c.doc.clone(),
+            sort_text: "${1000 + items.len()}", insert_text: insert, insert_text_format: if call { 2 } else { 1 },
+        })
+    }
+    std.json.encode(CompletionList { is_incomplete: ranked.len() == limit, items })
+}

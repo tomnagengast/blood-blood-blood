@@ -1,0 +1,75 @@
+namespace insight
+
+@derive(std.Json)
+priv struct DocumentSymbol {
+    name: str,
+    detail: str,
+    kind: u64,
+    range: Range,
+    @std.Json(rename: "selectionRange") selection: Range,
+}
+
+@derive(std.Json)
+priv struct SymbolInformation {
+    name: str,
+    kind: u64,
+    @std.Json(rename: "containerName") container: str,
+    location: Location,
+}
+
+priv fn symbol_kind(kind: Kind) -> u64 {
+    match kind {
+        .Namespace => 3, .Method => 6, .Property => 8, .Enum => 10, .Interface => 11,
+        .Function | .Test => 12, .Variable | .Parameter => 13, .Constant => 14,
+        .Variant => 22, .Struct => 23, .Type | .Generic => 26,
+    }
+}
+
+priv fn symbol_range(d: Document, at: u64, e: Entry) -> Range {
+    let start = if e.start == 0 { at } else { e.start }
+    let last = if e.last == 0 { at } else { e.last }
+    Range { start: d.s.tokens[start].span.start, end: d.s.tokens[last].span.end }
+}
+
+priv fn document_symbols(d: Document) -> str {
+    let symbols: Vec<DocumentSymbol> = []
+    for at in 1..d.s.len() {
+        let .Some(e) = d.defs.get_view(at) else { continue }
+        if e.path.is_empty() && e.kind != .Test { continue }
+        let name = match e.kind {
+            .Test => e.signature.clone(),
+            .Method => qualified(leaf(container(e.path)), d.s.word(at).to_owned()),
+            _ => d.s.word(at).to_owned(),
+        }
+        symbols.push(DocumentSymbol {
+            name, detail: e.signature.clone(), kind: symbol_kind(e.kind),
+            range: symbol_range(d, at, e), selection: d.s.tokens[at].span,
+        })
+    }
+    std.json.encode(symbols)
+}
+
+priv fn workspace_symbols(idx: Index, query: str) -> str {
+    let keys: Vec<str> = []
+    let targets: Vec<Target> = []
+    for d in idx.docs.values_view() {
+        for at in d.defs.keys_view() {
+            let .Some(e) = d.defs.get_view(at) else { continue }
+            if e.path.is_empty() { continue }
+            keys.push(e.path.clone())
+            targets.push(Target { key: d.uri.clone(), at })
+        }
+    }
+    let matcher = fuzzy.Matcher.new(.Smart)
+    let results: Vec<SymbolInformation> = []
+    for r in matcher.rank_lines(query, keys, 256, .Fuzzy) {
+        let t = targets[r.index]
+        let .Some(d) = idx.docs.get_view(t.key) else { continue }
+        let .Some(e) = d.defs.get_view(t.at) else { continue }
+        results.push(SymbolInformation {
+            name: d.s.word(t.at).to_owned(), kind: symbol_kind(e.kind),
+            container: container(e.path), location: location(d, t.at),
+        })
+    }
+    std.json.encode(results)
+}

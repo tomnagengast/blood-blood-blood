@@ -1,0 +1,57 @@
+namespace insight
+
+@derive(std.Json)
+priv struct Action {
+    title: str,
+    kind: str = "quickfix",
+    @std.Json(rename: "isPreferred") preferred: bool,
+    edit: WorkspaceEdit,
+}
+
+priv fn action(uri: str, span: Range, move title: str, move replacement: str, preferred: bool) -> Action {
+    let changes: Map<str, Vec<Edit>> = Map.new()
+    changes.push_entry(uri.clone(), Edit { range: span, new_text: replacement })
+    Action { title, preferred, edit: WorkspaceEdit { changes } }
+}
+
+priv fn corrections(idx: Index, d: Document, at: u64, mut fixes: Vec<Action>) {
+    let word = d.s.word(at)
+    if word.len() < 2 || resolve(idx, d, at, 0).is_some() { return }
+    let limit = if word.len() < 6 { 1u64 } else { 2u64 }
+    let names: Vec<str> = []
+    let pool = candidates(idx, d, at, instance(idx, d, at - 1))
+    for name in pool.keys_view() {
+        let .Some(score) = std.text.damerau_levenshtein(word, name, limit) else { continue }
+        if score < limit { names.clear(); limit = score }
+        if score > 0 { names.push(name.clone()) }
+    }
+    for i in 0..std.num.min(3u64, names.len()) {
+        let name = names[i]
+        fixes.push(action(d.uri, d.s.tokens[at].span, "Change '$word' to '$name'", name.clone(), names.len() == 1))
+    }
+}
+
+priv fn actions(idx: Index, d: Document, params: std.json.Cursor) -> str fails { std.json.Bad } {
+    let fixes: Vec<Action> = []
+    let .Some(ctx) = params.opt_field("context")? else { return "[]" }
+    let .Some(diagnostics) = ctx.opt_field("diagnostics")? else { return "[]" }
+    let seen: Set<u64> = Set.new()
+    while diagnostics.next_elem()? is .Some(diag) {
+        let range = diag.field("range")?.decode<Range>()?
+        let at = d.s.token_at(range.start)
+        if !d.s.name(at) || !seen.insert(at) { continue }
+        let code = diag.str_or("code", "") ?? ""
+        let msg = diag.str_or("message", "")?
+        if code == "convention_mismatch" || msg.contains("takes argument") {
+            if binder(d.s.word(at - 1)) { continue }
+            let mode = if msg.contains("by `mut`") { "mut" }
+                else if msg.contains("by `move`") { "move" } else { continue }
+            let start = d.s.tokens[at].span.start
+            fixes.push(action(d.uri, Range { start, end: start }, "Pass '${d.s.word(at)}' by $mode", "$mode ", true))
+        } else if code == "unbound_name" || code == "dot_call" || code == "unknown_field"
+            || msg.contains("unbound_name") || msg.contains("no method") || msg.contains("unknown field") {
+            corrections(idx, d, at, mut fixes)
+        }
+    }
+    std.json.encode(fixes)
+}

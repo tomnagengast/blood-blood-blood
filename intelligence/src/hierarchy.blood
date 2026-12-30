@@ -1,0 +1,95 @@
+namespace insight
+
+@derive(std.Json)
+priv struct CallItem {
+    name: str,
+    detail: str,
+    kind: u64,
+    uri: str,
+    range: Range,
+    @std.Json(rename: "selectionRange") selection: Range,
+}
+
+@derive(std.Json)
+priv struct Incoming {
+    @std.Json(rename: "from") caller: CallItem,
+    @std.Json(rename: "fromRanges") ranges: Vec<Range>,
+}
+
+@derive(std.Json)
+priv struct Outgoing {
+    to: CallItem,
+    @std.Json(rename: "fromRanges") ranges: Vec<Range>,
+}
+
+priv fn callable(kind: Kind) -> bool {
+    kind == .Function || kind == .Method || kind == .Test
+}
+
+priv fn call_item(idx: Index, t: Target) -> Option<CallItem> {
+    if t.at == 0 { return .None }
+    let .Some(d) = idx.docs.get_view(t.key) else { return .None }
+    let .Some(e) = d.defs.get_view(t.at) else { return .None }
+    if !callable(e.kind) { return .None }
+    .Some(CallItem {
+        name: d.s.word(t.at).to_owned(), detail: e.signature.clone(), kind: symbol_kind(e.kind),
+        uri: d.uri.clone(), range: symbol_range(d, t.at, e), selection: d.s.tokens[t.at].span,
+    })
+}
+
+priv fn prepare_calls(idx: Index, t: Target) -> str {
+    let .Some(item) = call_item(idx, t) else { return "null" }
+    let result: Vec<CallItem> = [item]
+    std.json.encode(result)
+}
+
+priv fn incoming(idx: Index, t: Target, name: str) -> str {
+    let results: Vec<Incoming> = []
+    for doc in idx.docs.values_view() {
+        if !doc.s.text.contains(name) { continue }
+        for caller in doc.defs.keys_view() {
+            let .Some(e) = doc.defs.get_view(caller) else { continue }
+            if !callable(e.kind) { continue }
+            let ranges: Vec<Range> = []
+            for i in caller + 1..=e.last {
+                if doc.s.word(i) != name || doc.s.word(doc.s.skip_angles(i + 1)) != "(" { continue }
+                if resolve(idx, doc, i, 0) is .Some(hit) && hit == t { ranges.push(doc.s.tokens[i].span) }
+            }
+            if ranges.is_empty() { continue }
+            let .Some(item) = call_item(idx, Target { key: doc.uri.clone(), at: caller }) else { continue }
+            results.push(Incoming { caller: item, ranges })
+        }
+    }
+    std.json.encode(results)
+}
+
+priv fn outgoing(idx: Index, doc: Document, at: u64, e: Entry) -> str {
+    let grouped: Map<Target, Vec<Range>> = Map.new()
+    for open in at + 1..=e.last {
+        let name = doc.s.callee(open)
+        if name == 0 || doc.defs.contains(name) { continue }
+        let .Some(target) = resolve(idx, doc, name, 0) else { continue }
+        if target.at == 0 { continue }
+        grouped.push_entry(move target, doc.s.tokens[name].span)
+    }
+    let results: Vec<Outgoing> = []
+    for t in grouped.keys_view() {
+        let .Some(ranges) = grouped.get_view(t) else { continue }
+        if call_item(idx, t) is .Some(item) { results.push(Outgoing { to: item, ranges: ranges.to_owned() }) }
+    }
+    std.json.encode(results)
+}
+
+priv fn hierarchy(idx: Index, method: str, params: std.json.Cursor) -> str fails { std.json.Bad } {
+    let item = params.field("item")?
+    let uri = item.field("uri")?.as_str()?
+    let .Some(doc) = idx.docs.get_view(uri) else { return "null" }
+    let pos = item.field("selectionRange")?.field("start")?.decode<Position>()?
+    let at = doc.s.next_at(pos)
+    let .Some(e) = doc.defs.get_view(at) else { return "null" }
+    if !callable(e.kind) || doc.s.tokens[at].span.start != pos { return "null" }
+    if method == "callHierarchy/incomingCalls" {
+        return incoming(idx, Target { key: uri, at }, doc.s.word(at))
+    }
+    outgoing(idx, doc, at, e)
+}
