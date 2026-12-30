@@ -20,8 +20,11 @@ priv fn register_tools(s: V) needs { Node } {
     s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.output"), s.bind("output", [])]))
 }
 
-priv fn tool(s: V, verb: V) -> V needs { Node } {
+priv fn tool(s: V, verb: V, resource: V) -> V needs { Node } {
     if !enabled(s) { return s.window().call("showInformationMessage", [s.s("Blood compiler features are disabled in this workspace.")]) }
+    if resource.get("scheme").exists() {
+        return picked_folder(s, verb, s.workspace().call("getWorkspaceFolder", [resource]))
+    }
     let doc = s.window().get("activeTextEditor").get("document")
     let folders = s.workspace().get("workspaceFolders")
     if !folders.exists() || folders.count() == 0 { return s.error("Open a local or remote workspace folder first.") }

@@ -44,6 +44,7 @@ priv fn start_folder(s: V, folder: V) -> V needs { Node } {
         .with("opened", s.map()).with("ready", s.promise()).with("manifest", s.b(manifest(s, cwd)))
     project_status(s, p)
     let _ = s.get("projects").call("set", [uri.uri_key(), p])
+    projects_changed(s)
     let options = s.obj().with("cwd", cwd).with("timeout", s.n(10000)).with("windowsHide", s.b(true))
     p.set("probe", s.builtin("child_process").call("execFile", [
         p.get("compiler"), s.strings(["--version"]), options, s.bind("version", [p]),
@@ -92,6 +93,7 @@ priv fn stop(s: V) -> V needs { Node } {
 priv fn restart(s: V) -> V needs { Node } {
     let _ = stop(s)
     refresh_ai(s)
+    defer { projects_changed(s) }
     if !enabled(s) { return s.none() }
     let folders = s.workspace().get("workspaceFolders")
     for i in 0..folders.count() {
@@ -125,6 +127,7 @@ priv fn document_event(s: V, action: str, doc: V) -> V needs { Node } {
 
 priv fn watch_projects(s: V) needs { Node } {
     s.set("projects", s.map())
+    register_explorer(s)
     s.set("diagnostics", s.code().get("languages").call("createDiagnosticCollection", [s.s("blood")]))
     s.keep(s.get("diagnostics"))
     let w = s.workspace()

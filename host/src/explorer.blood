@@ -1,0 +1,184 @@
+namespace addon
+
+priv fn register_explorer(s: V) needs { Node } {
+    let changed = s.code().get("EventEmitter").make([])
+    s.set("explorerChanged", changed)
+    s.keep(changed)
+    let provider = s.obj().with("onDidChangeTreeData", changed.get("event"))
+        .with("getTreeItem", s.bind("explorer.item", []))
+        .with("getChildren", s.bind("explorer.children", []))
+    s.keep(s.window().call("registerTreeDataProvider", [s.s("vscode-blood.projects"), provider]))
+    s.keep(s.code().get("languages").call("onDidChangeDiagnostics", [s.bind("explorer.diagnostics", [])]))
+    let locks = s.workspace().call("createFileSystemWatcher", [s.s("**/package.lock")])
+    s.keep(locks)
+    for event in ["onDidCreate", "onDidChange", "onDidDelete"] {
+        s.keep(locks.call(event, [s.bind("explorer.lock", [])]))
+    }
+    let titles = s.obj()
+    let commands = s.get("context").get("extension").get("packageJSON").get("contributes").get("commands")
+    for i in 0..commands.count() { titles.set(commands.at(i).get("command").text(), commands.at(i).get("title")) }
+    s.set("explorerTitles", titles)
+}
+
+priv fn refresh_explorer(s: V) needs { Node } {
+    let _ = s.get("explorerChanged").call("fire", [])
+}
+
+priv fn projects_changed(s: V) needs { Node } {
+    let active = s.get("projects").get("size").number() > 0
+    let _ = s.commands().call("executeCommand", [s.s("setContext"), s.s("vscode-blood.hasProjects"), s.b(active)])
+    refresh_explorer(s)
+}
+
+priv fn tree_item(s: V, label: str, icon: str) -> V needs { Node } {
+    s.obj().with("label", s.s(label)).with("iconPath", s.code().get("ThemeIcon").make([s.s(icon)]))
+}
+
+priv fn group(s: V, p: V, key: str, label: str, icon: str) -> V needs { Node } {
+    let uri = p.get("folder").get("uri").uri_key().text()
+    let state = if key == "folder" { "Expanded" } else { "Collapsed" }
+    tree_item(s, label, icon).with("id", s.s("$uri#$key")).with("project", p)
+        .with("group", s.s(key)).with("collapsibleState", s.code().get("TreeItemCollapsibleState").get(state))
+}
+
+priv fn project_action(s: V, p: V, verb: str, icon: str) -> V needs { Node } {
+    let command = "vscode-blood.$verb"
+    let title = s.get("explorerTitles").get(command)
+    let args = s.list([p.get("folder").get("uri")])
+    let action = s.obj().with("command", s.s(command)).with("title", title).with("arguments", args)
+    tree_item(s, title.text(), icon).with("command", action)
+}
+
+priv fn open_location(s: V, uri: V, range: V) -> V needs { Node } {
+    let options = s.obj().with("selection", range)
+    s.obj().with("command", s.s("vscode.open")).with("title", s.s("Open File")).with("arguments", s.list([uri, options]))
+}
+
+priv fn diagnostic_icon(level: u64) -> str {
+    if level == 0 { "error" } else if level == 1 { "warning" } else { "info" }
+}
+
+priv fn problems(s: V, p: V) -> V needs { Node } {
+    let files = s.code().get("languages").call("getDiagnostics", [])
+    let items = s.list([])
+    let level = 3u64
+    for i in 0..files.count() {
+        let uri = files.at(i).at(0)
+        if !s.project(uri).same(p) { continue }
+        let rows = files.at(i).at(1)
+        let path = s.workspace().call("asRelativePath", [uri, s.b(false)]).text()
+        for j in 0..rows.count() {
+            let row = rows.at(j)
+            let source = row.get("source").text()
+            if source != "Blood" && source != "Blood lint" { continue }
+            let severity = row.get("severity").number()
+            level = std.num.min(severity, level)
+            let range = row.get("range")
+            let line = range.get("start").get("line").number() + 1
+            let item = tree_item(s, "$path:$line", diagnostic_icon(severity)).with("description", row.get("message"))
+                .with("tooltip", row.get("message")).with("command", open_location(s, uri, range))
+            items.push(item)
+        }
+    }
+    if items.count() == 0 { return tree_item(s, "No Blood diagnostics", "pass") }
+    group(s, p, "diagnostics", "Diagnostics", diagnostic_icon(level)).with("items", items).with("description", s.s("${items.count()}"))
+}
+
+priv fn project_rows(s: V, p: V) -> V needs { Node } {
+    let status = p.get("status")
+    if p.get("problem").exists() {
+        return s.list([tree_item(s, "Set Compiler Path", "warning").with("tooltip", p.get("problem")).with("command", status.get("command"))])
+    }
+    if !p.get("version").exists() { return s.list([tree_item(s, "Detecting Blood", "loading~spin")]) }
+    let (label, icon) = if status.get("busy").flag() { ("Indexing workspace", "loading~spin") }
+        else if status.get("severity").same(s.code().get("LanguageStatusSeverity").get("Warning")) { ("Editor service stopped", "warning") }
+        else { ("Language tools ready", "info") }
+    let row = project_action(s, p, "status", icon).with("label", s.s(label)).with("tooltip", status.get("detail"))
+    let rows = s.list([row, problems(s, p)])
+    if p.get("manifest").flag() {
+        rows.push(group(s, p, "actions", "Project Tasks", "tools"))
+        rows.push(group(s, p, "dependencies", "Dependencies", "package"))
+        rows.push(project_action(s, p, "toolchains", "versions"))
+    }
+    rows.push(project_action(s, p, "guide", "book"))
+    rows
+}
+
+priv fn explorer_children(s: V, parent: V) -> V needs { Node } {
+    let rows = s.list([])
+    if !enabled(s) { return rows }
+    if !parent.exists() {
+        let projects = s.get("projects").values()
+        for i in 0..projects.count() {
+            let p = projects.at(i)
+            let name = p.get("folder").get("name").text()
+            rows.push(group(s, p, "folder", name, "folder").with("description", p.get("status").get("text")).with("tooltip", p.get("cwd")))
+        }
+        return rows
+    }
+    let p = parent.get("project")
+    if p.get("disposed").flag() { return rows }
+    match parent.get("group").text() {
+        "folder" => return project_rows(s, p),
+        "diagnostics" => return parent.get("items"),
+        "actions" => {
+            for (verb, icon) in [
+                ("check", "check"), ("lint", "checklist"), ("build", "gear"), ("run", "play"),
+                ("debug", "debug-alt"), ("test", "beaker"), ("bench", "graph"), ("benchCompare", "diff"),
+                ("profile", "pulse"), ("rewrite", "replace-all"),
+            ] {
+                rows.push(project_action(s, p, verb, icon))
+            }
+        },
+        "dependencies" => {
+            rows.push(project_action(s, p, "dependencies", "type-hierarchy"))
+            rows.push(project_action(s, p, "packages", "library"))
+            let uri = s.code().get("Uri").call("joinPath", [p.get("folder").get("uri"), s.s("package.lock")])
+            let read = s.workspace().get("fs").call("readFile", [uri])
+            return read.call("then", [s.bind("explorer.packages", [rows, uri]), s.bind("explorer.noLock", [rows])])
+        },
+        _ => (),
+    }
+    rows
+}
+
+// Blood writes one name and version per LockedDep in package.lock.
+priv fn locked_packages(s: V, rows: V, uri: V, bytes: V) -> V needs { Node } {
+    let text = s.global().get("TextDecoder").make([]).call("decode", [bytes]).text()
+    let lines = text.lines()
+    let entry = s.none()
+    for i in 0..lines.len() {
+        let parts = lines[i].trim().split("\"")
+        if parts.len() != 3 { continue }
+        if parts[0].trim() == "name:" {
+            let point = s.code().get("Position").make([s.n(i), s.n(0)])
+            let range = s.code().get("Range").make([point, point])
+            entry = tree_item(s, parts[1], "package").with("command", open_location(s, uri, range))
+            rows.push(entry)
+        } else if parts[0].trim() == "version:" && entry.exists() {
+            entry.set("description", s.s(parts[1]))
+        }
+    }
+    rows
+}
+
+priv fn explorer_dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
+    match action {
+        "explorer.item" | "explorer.noLock" => return a[0],
+        "explorer.children" => return explorer_children(s, a[0]),
+        "explorer.packages" => return locked_packages(s, a[0], a[1], a[2]),
+        "explorer.lock" => { if s.project(a[0]).exists() { refresh_explorer(s) } }
+        "explorer.diagnostics" => {
+            let uris = a[0].get("uris")
+            for i in 0..uris.count() {
+                let path = uris.at(i).get("path").text()
+                if (path.ends_with(".blood") || path.ends_with(".🩸")) && s.project(uris.at(i)).exists() {
+                    refresh_explorer(s)
+                    break
+                }
+            }
+        }
+        _ => ()
+    }
+    s.none()
+}

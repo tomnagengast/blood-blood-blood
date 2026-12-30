@@ -60,6 +60,24 @@
         }
       }
     },
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "vscode-blood",
+          "title": "Blood",
+          "icon": "icons/blood-dark.svg"
+        }
+      ]
+    },
+    "views": {
+      "vscode-blood": [
+        {
+          "id": "vscode-blood.projects",
+          "name": "Projects",
+          "when": "vscode-blood.hasProjects"
+        }
+      ]
+    },
     "languages": [
       {
         "id": "blood",
@@ -95,6 +113,7 @@
       {
         "command": "vscode-blood.restart",
         "title": "Restart Language Server",
+        "icon": "$(refresh)",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
@@ -222,6 +241,7 @@
       {
         "command": "vscode-blood.new",
         "title": "Create Project…",
+        "icon": "$(new-folder)",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       }
@@ -319,6 +339,22 @@
       }
     ],
     "menus": {
+      "view/title": [
+        {
+          "command": "vscode-blood.new",
+          "when": "view == vscode-blood.projects",
+          "group": "navigation@1"
+        },
+        {
+          "command": "vscode-blood.restart",
+          "when": "view == vscode-blood.projects",
+          "group": "navigation@2"
+        },
+        {
+          "command": "vscode-blood.ai",
+          "when": "view == vscode-blood.projects"
+        }
+      ],
       "editor/title": [
         {
           "command": "vscode-blood.run",

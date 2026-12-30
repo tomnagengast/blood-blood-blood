@@ -16,6 +16,7 @@ priv fn project_status(s: V, p: V) needs { Node } {
 
 priv fn update_status(s: V, p: V) needs { Node } {
     if p.get("disposed").flag() { return }
+    defer { refresh_explorer(s) }
     let item = p.get("status")
     let version = p.get("version").text()
     let worker = p.get("worker")

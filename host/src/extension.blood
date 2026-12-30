@@ -37,6 +37,7 @@ priv fn activate(s: V, context: V) -> V needs { Node } {
 }
 
 priv fn dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
+    if action.starts_with("explorer.") { return explorer_dispatch(s, action, a) }
     if action.starts_with("new.") { return new_project_dispatch(s, action, a) }
     if action.starts_with("test.") { return test_dispatch(s, action, a) }
     if action.starts_with("task.") { return task_dispatch(s, action, a) }
@@ -78,7 +79,7 @@ priv fn dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
             }
             s.none()
         },
-        "tool" => tool(s, a[0]),
+        "tool" => tool(s, a[0], a[1]),
         "pickedFolder" => picked_folder(s, a[0], a[1]),
         "execute" => execute(s, a[0].text(), a[1]),
         "cli" => a[2].call("resolve", [cli_result(s, a)]),
