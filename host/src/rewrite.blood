@@ -1,0 +1,222 @@
+namespace addon
+
+// A virtual diff stays read-only and never creates an untitled file to save.
+priv fn rewrite_views(s: V) -> V needs { Node } {
+    let views = s.get("rewriteViews")
+    if views.exists() { return views }
+    views = s.map()
+    let provider = s.obj().with("provideTextDocumentContent", s.bind("rewrite.content", []))
+    s.keep(s.workspace().call("registerTextDocumentContentProvider", [s.s("blood-rewrite"), provider]))
+    s.keep(s.workspace().call("onDidCloseTextDocument", [s.bind("rewrite.close", [])]))
+    s.set("rewriteViews", views)
+    views
+}
+
+priv fn rewrite_current(s: V, p: V) -> bool needs { Node } {
+    !p.get("disposed").flag() && enabled(s) && s.project(p.get("folder").get("uri")).same(p)
+}
+
+priv fn rewrite_clean(s: V, p: V) -> bool needs { Node } {
+    let docs = s.workspace().get("textDocuments")
+    for i in 0..docs.count() {
+        let doc = docs.at(i)
+        if doc.get("isDirty").flag() && s.project(doc.get("uri")).same(p) { return false }
+    }
+    true
+}
+
+priv fn rewrite_done(s: V, job: V) -> V needs { Node } {
+    let p = job.get("project")
+    if p.get("rewrite").same(job) { p.set("rewrite", s.none()) }
+    job.call("resolve", [s.none()])
+}
+
+priv fn rewrite_count(n: u64) -> str {
+    if n == 1 { "1 file" } else { "$n files" }
+}
+
+priv fn rewrite_error(s: V, job: V, msg: str) -> V needs { Node } {
+    let _ = s.error(msg)
+    rewrite_done(s, job)
+}
+
+priv fn rewrite_next(s: V, job: V, result: V, action: str) -> V needs { Node } {
+    if !result.exists() {
+        let ignored = 0u64
+        let _ = Node.clear_exception(s.env, mut ignored)
+        return rewrite_error(s, job, "Could not open the rewrite preview.")
+    }
+    result.call("then", [s.bind(action, [job]), s.bind("rewrite.failed", [job])])
+}
+
+priv fn rewrite_run(s: V, job: V, phase: str) -> V needs { Node } {
+    let p = job.get("project")
+    if !rewrite_current(s, p) { return rewrite_done(s, job) }
+    if phase != "list" && !rewrite_clean(s, p) {
+        return rewrite_error(s, job, "Save the project's open changes before running a compiler rewrite.")
+    }
+    let args = s.strings(["rewrite"])
+    if phase == "list" { args.push(s.s("--list")) }
+    else { args.push(s.s("--pass")); args.push(job.get("pass")) }
+    let opts = s.obj().with("cwd", p.get("cwd")).with("encoding", s.s("utf8"))
+        .with("windowsHide", s.b(true)).with("maxBuffer", s.n(16777216))
+    if phase == "apply" {
+        args.push(s.s("--apply"))
+        job.set("applying", s.b(true))
+    } else { opts.set("timeout", s.n(60000)) }
+    args.push(s.s("--json"))
+    let callback = s.bind("rewrite.result", [job, s.s(phase)])
+    let process = s.builtin("child_process").call("execFile", [p.get("compiler"), args, opts, callback])
+    if !process.exists() {
+        let ignored = 0u64
+        let _ = Node.clear_exception(s.env, mut ignored)
+        return rewrite_error(s, job, "Could not start the Blood compiler.")
+    }
+    s.none()
+}
+
+priv fn rewrite_start(s: V, p: V) -> V needs { Node } {
+    if !rewrite_current(s, p) || !manifest(s, p.get("cwd")) {
+        return s.error("Open a trusted Blood project to preview a rewrite.")
+    }
+    if s.global().get("process").get("platform").text() == "win32" {
+        return s.error("The Blood compiler does not support project rewrites on Windows.")
+    }
+    let old = p.get("rewrite")
+    if old.get("applying").flag() { return s.error("A compiler rewrite is already running in this project.") }
+    if old.exists() { let _ = rewrite_done(s, old) }
+    let job = s.promise().with("project", p)
+    p.set("rewrite", job)
+    let _ = rewrite_run(s, job, "list")
+    job.get("promise")
+}
+
+priv fn rewrite_description(pass: str) -> str {
+    match pass {
+        "namespace-semicolon" => "Remove semicolons after namespace declarations.",
+        "explicit-visibility" => "Mark bare declarations and struct fields public. Review API changes carefully.",
+        "bare-match-variant" => "Simplify empty enum variant patterns.",
+        "leading-dot" => "Shorten enum variants where type checking permits it.",
+        "callable-type" => "Convert pipe closure types to arrow notation.",
+        "attribute-syntax" => "Update attribute arguments and remove empty parentheses.",
+        "drop-batches" => "Remove redundant batches settings from package.blood.",
+        _ => "Preview this compiler pass.",
+    }
+}
+
+priv fn rewrite_pick(s: V, job: V, passes: V) -> V needs { Node } {
+    if !passes.is_list() || passes.count() == 0 { return rewrite_error(s, job, "No compiler rewrites are available.") }
+    let choices = s.list([])
+    for i in 0..passes.count() {
+        let pass = passes.at(i)
+        choices.push(s.obj().with("label", pass).with("detail", s.s(rewrite_description(pass.text()))))
+    }
+    job.set("passes", passes)
+    let name = job.get("project").get("folder").get("name").text()
+    let options = s.obj().with("title", s.s("Preview a Blood rewrite in $name"))
+        .with("placeHolder", s.s("Choose a compiler pass to preview its changes"))
+        .with("matchOnDetail", s.b(true))
+    rewrite_next(s, job, s.window().call("showQuickPick", [choices, options]), "rewrite.picked")
+}
+
+priv fn rewrite_preview(s: V, job: V, files: V) -> V needs { Node } {
+    let pass = job.get("pass").text()
+    let content = ""
+    for i in 0..files.count() {
+        let patch = files.at(i).get("diff").text()
+        if patch.is_empty() { return rewrite_error(s, job, "The compiler did not return a complete diff.") }
+        content.push(patch)
+        if !patch.ends_with("\n") { content.push("\n") }
+    }
+    let serial = s.get("rewriteId").number() + 1
+    s.set("rewriteId", s.n(serial))
+    let uri = s.code().get("Uri").call("from", [s.obj().with("scheme", s.s("blood-rewrite"))
+        .with("path", s.s("/$pass.diff")).with("query", s.s("$serial"))])
+    let _ = rewrite_views(s).call("set", [uri.uri_key(), s.s(content)])
+    job.set("preview", uri)
+    job.set("files", files)
+    rewrite_next(s, job, s.workspace().call("openTextDocument", [uri]), "rewrite.opened")
+}
+
+priv fn rewrite_result(s: V, job: V, a: [V]) -> V needs { Node } {
+    let phase = a[1].text()
+    let result = s.parse(a[3].text())
+    if a[2].exists() || !result.get("ok").flag() {
+        let message = if result.get("error").text() == "dirty_worktree" {
+            "Commit or stash your Git changes before applying this rewrite."
+        } else { result.get("message").text() }
+        if message.is_empty() { message = a[4].text().trim() }
+        if message.is_empty() { message = a[2].get("message").text() }
+        if message.is_empty() { message = "The compiler did not return a valid rewrite result." }
+        let count = result.get("committed").count()
+        if count > 0 { message.push(" The compiler already changed ${rewrite_count(count)}. Review the Git diff.") }
+        return rewrite_error(s, job, message)
+    }
+    if phase == "list" { return rewrite_pick(s, job, result.get("passes")) }
+    let files = result.get("files")
+    let pass = job.get("pass").text()
+    if !files.is_list() || result.get("pass").text() != pass || result.get("applied").flag() != (phase == "apply") {
+        return rewrite_error(s, job, "Unexpected compiler rewrite result. Check the project before continuing.")
+    }
+    let count = files.count()
+    if phase == "check" {
+        if files.json() != job.get("files").json() {
+            return rewrite_error(s, job, "This preview is out of date. Preview the rewrite again.")
+        }
+        return rewrite_run(s, job, "apply")
+    }
+    if phase == "preview" && count > 0 { return rewrite_preview(s, job, files) }
+    let msg = if count == 0 { "Blood found no changes for $pass." } else { "Blood applied $pass to ${rewrite_count(count)}." }
+    let _ = s.window().call("showInformationMessage", [s.s(msg)])
+    rewrite_done(s, job)
+}
+
+priv fn rewrite_dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
+    if action == "rewrite.content" { return s.get("rewriteViews").call("get", [a[0].uri_key()]) }
+    if action == "rewrite.close" {
+        let uri = a[0].get("uri")
+        if uri.get("scheme").text() == "blood-rewrite" {
+            let _ = s.get("rewriteViews").call("delete", [uri.uri_key()])
+        }
+        return s.none()
+    }
+    let job = a[0]
+    let p = job.get("project")
+    if !p.get("rewrite").same(job) || !rewrite_current(s, p) { return rewrite_done(s, job) }
+    let uri = job.get("preview")
+    if uri.exists() && !job.get("applying").flag() && !s.get("rewriteViews").call("has", [uri.uri_key()]).flag() {
+        return rewrite_done(s, job)
+    }
+    let pass = job.get("pass").text()
+    let count = job.get("files").count()
+    let name = p.get("folder").get("name").text()
+    match action {
+        "rewrite.result" => rewrite_result(s, job, a),
+        "rewrite.picked" => {
+            let choice = a[1].get("label")
+            if !job.get("passes").call("includes", [choice]).flag() { return rewrite_done(s, job) }
+            job.set("pass", choice)
+            rewrite_run(s, job, "preview")
+        },
+        "rewrite.opened" => rewrite_next(s, job, s.window().call("showTextDocument", [a[1]]), "rewrite.shown"),
+        "rewrite.shown" => {
+            let msg = "Review $pass in $name. The compiler would change ${rewrite_count(count)}."
+            rewrite_next(s, job, s.window().call("showInformationMessage", [s.s(msg), s.s("Apply…"), s.s("Dismiss")]), "rewrite.review")
+        },
+        "rewrite.review" => {
+            if a[1].text() != "Apply…" { return rewrite_done(s, job) }
+            let msg = "Apply $pass to ${rewrite_count(count)} in $name?"
+            let options = s.obj().with("modal", s.b(true)).with("detail", s.s("The compiler will edit files on disk. This requires a clean Git working tree."))
+            rewrite_next(s, job, s.window().call("showWarningMessage", [s.s(msg), options, s.s("Apply Rewrite")]), "rewrite.confirm")
+        },
+        "rewrite.confirm" => {
+            if a[1].text() != "Apply Rewrite" { return rewrite_done(s, job) }
+            rewrite_run(s, job, "check")
+        },
+        "rewrite.failed" => {
+            if uri.exists() { let _ = s.get("rewriteViews").call("delete", [uri.uri_key()]) }
+            rewrite_error(s, job, a[1].get("message").text())
+        },
+        _ => rewrite_done(s, job),
+    }
+}
