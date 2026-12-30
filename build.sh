@@ -31,7 +31,11 @@ case "$(uname -s)-$(uname -m)" in
 esac
 
 export BLOOD_CPU=generic
-mkdir -p dist
+mkdir -p dist/tempo/src
+# Marketplace requires ASCII paths inside the VSIX. Restore the emoji when copying the sample.
+cp examples/tempo/README.md examples/tempo/package.blood examples/tempo/workspace.blood dist/tempo/
+cp examples/tempo/src/bench.blood examples/tempo/src/main.blood dist/tempo/src/
+cp examples/tempo/src/tempo.🩸 dist/tempo/src/tempo.blood
 cp "$upstream"/editors/textmate/blood.tmLanguage.json "$upstream"/editors/textmate/language-configuration.json dist/
 cp "$upstream"/LICENSE "$upstream"/THIRD-PARTY-NOTICES.md "$upstream"/UNICODE-LICENSE.txt dist/
 cp parser/LICENSE dist/TREE-SITTER-LICENSE.txt

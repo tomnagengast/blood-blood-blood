@@ -8,10 +8,9 @@
 !icons/*.svg
 !icons/*.png
 !snippets/*.json
-!examples/tempo/README.md
-!examples/tempo/*.blood
-!examples/tempo/src/*.blood
-!examples/tempo/src/*.🩸
+!dist/tempo/README.md
+!dist/tempo/*.blood
+!dist/tempo/src/*.blood
 !dist/LICENSE
 !dist/*-LICENSE.txt
 !dist/THIRD-PARTY-NOTICES.md

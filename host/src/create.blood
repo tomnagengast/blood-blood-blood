@@ -19,7 +19,7 @@ priv fn new_project_dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
             if parent.get("scheme").text() != "file" { return s.error("Select a folder on the workspace host.") }
             if a[0].flag() {
                 let uri = s.code().get("Uri")
-                let source = uri.call("joinPath", [s.get("context").get("extensionUri"), s.s("examples/tempo")])
+                let source = uri.call("joinPath", [s.get("context").get("extensionUri"), s.s("dist/tempo")])
                 let target = uri.call("joinPath", [parent, s.s("tempo")])
                 let options = s.obj().with("overwrite", s.b(false))
                 return s.workspace().get("fs").call("copy", [source, target, options])
@@ -29,7 +29,15 @@ priv fn new_project_dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
                 .with("placeHolder", s.s("hello_blood")).with("validateInput", s.bind("new.validate", [parent]))
             s.window().call("showInputBox", [options]).call("then", [s.bind("new.name", [parent])])
         },
-        "new.copied" => s.commands().call("executeCommand", [s.s("vscode.openFolder"), a[0], s.b(true)]),
+        "new.copied" => {
+            let uri = s.code().get("Uri")
+            let source = uri.call("joinPath", [a[0], s.s("src/tempo.blood")])
+            let target = uri.call("joinPath", [a[0], s.s("src/tempo.🩸")])
+            s.workspace().get("fs").call("rename", [source, target, s.obj().with("overwrite", s.b(false))])
+                .call("then", [s.bind("new.open", [a[0]]), s.bind("new.renameFailed", [])])
+        },
+        "new.open" => s.commands().call("executeCommand", [s.s("vscode.openFolder"), a[0], s.b(true)]),
+        "new.renameFailed" => s.error("Copied the sample but could not rename src/tempo.blood to src/tempo.🩸. ${a[0].get("message").text()}"),
         "new.failed" => {
             if a[0].get("code").text() == "FileExists" { return s.error("This folder already contains tempo. Choose a different parent folder.") }
             s.error("Could not copy the sample. ${a[0].get("message").text()}")
