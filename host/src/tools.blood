@@ -49,8 +49,11 @@ priv fn execute(s: V, verb: str, p: V) -> V needs { Node } {
             let params = s.obj().with("textDocument", item).with("position", position_json(editor.get("selection").get("active")))
             rpc(s, p.get("worker"), "blood/syntax", params, s.none()).call("then", [s.bind("syntaxTree", [doc])])
         },
-        "dependencies" => rpc(s, p.get("worker"), "blood/dependencies", s.obj(), s.none())
-            .call("then", [s.bind("diagram", [p])]),
+        "dependencies" => {
+            let theme = s.window().get("activeColorTheme").get("kind").number()
+            let params = s.obj().with("light", s.b(theme == 1 || theme == 4))
+            rpc(s, p.get("worker"), "blood/dependencies", params, s.none()).call("then", [s.bind("diagram", [p])])
+        },
         "packages" => query_cli(s, p, "packages", s.strings(["pkg", "search"])),
         "guide" => query_cli(s, p, "topics", s.strings(["guide", "list"])),
         "toolchains" => query_cli(s, p, "toolchains", s.strings(["toolchain", "list"])),

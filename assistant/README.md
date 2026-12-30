@@ -25,4 +25,4 @@ Each compiler query has a 20-second deadline and a 16 MiB capture limit. Tool re
 
 ## Native integration
 
-Launch `bloodai.serve(compiler)` in the workspace directory with Blood 0.0.28 or newer. For an editor preview, pass the output of `blood map --deps --json --limit 1000` to `bloodai.dependency_diagram` for Markdown or `bloodai.dependency_svg` for a standalone SVG.
+Launch `bloodai.serve(compiler)` in the workspace directory with Blood 0.0.28 or newer. For an editor preview, pass the output of `blood map --deps --json --limit 1000` to `bloodai.dependency_diagram` for Markdown or `bloodai.dependency_page` for a scriptless HTML page with a native SVG diagram.

@@ -109,9 +109,42 @@ pub fn dependency_diagram(report: str) -> str {
     "${chart.summary}\n\n```mermaid\n${chart.source}```\n"
 }
 
-/// Render the same dependencies to a standalone static SVG, or return an empty string.
-pub fn dependency_svg(report: str) -> str {
+/// The editor panel has no scripts, external links or resource paths.
+pub fn dependency_page(report: str, light: bool) -> str {
     let chart = diagram(report)
-    if chart.source.is_empty() { return "" }
-    mermaid.render_svg(chart.source, mermaid.Style.dark()) ?? ""
+    let style = if light { mermaid.Style.light() } else { mermaid.Style.dark() }
+    let body = md.to_html(chart.summary)
+    if !chart.source.is_empty() {
+        let image = mermaid.render_svg(chart.source, style) ?? ""
+        if !image.is_empty() {
+            body.push(r#"<input type="checkbox" id="fit" checked><label for="fit">Fit to width</label><figure tabindex="0" aria-label="Module dependency graph">"#)
+            body.push(image)
+            body.push("</figure>")
+        }
+        body.push("<details")
+        if image.is_empty() { body.push(" open") }
+        body.push("><summary>Mermaid source</summary><pre>")
+        body.push(html.escape_text(chart.source))
+        body.push("</pre></details>")
+    }
+    let page = r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Blood dependencies</title>
+<style>
+body { font: var(--vscode-font-size) var(--vscode-font-family); color: var(--vscode-foreground); padding: 24px; }
+main { max-width: 1400px; margin-inline: auto; }
+h1 { font-size: 1.6em; margin-top: 0; font-weight: 600; }
+p { line-height: 1.6; max-width: 80ch; }
+p:first-of-type { color: var(--vscode-descriptionForeground); }
+figure, pre { border: 1px solid var(--vscode-panel-border, #8885); border-radius: 8px; overflow: auto; margin: 12px 0 20px; padding: 16px; }
+svg { display: block; margin: auto; }
+#fit:checked ~ figure svg { max-width: 100%; height: auto; }
+label, summary { cursor: pointer; }
+input { vertical-align: middle; margin: 0 6px 0 0; accent-color: var(--vscode-focusBorder); }
+code, pre { font: var(--vscode-editor-font-size) var(--vscode-editor-font-family); }
+</style></head><body><main><h1>Module dependencies</h1>"#
+    page.push(body)
+    page.push("</main></body></html>")
+    page
 }

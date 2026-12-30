@@ -6,6 +6,6 @@ Workspace {
         ".build/blood/pkg/mcp/client", ".build/blood/pkg/mcp/testing", ".build/blood/pkg/yaml",
         ".build/blood/pkg/jsonrpc", ".build/blood/pkg/graph", ".build/blood/pkg/mermaid",
         ".build/blood/pkg/xml", ".build/blood/pkg/color", ".build/blood/pkg/fuzzy",
-        ".build/blood/pkg/trie", ".build/tree_sitter",
+        ".build/blood/pkg/trie", ".build/tree_sitter", ".build/blood/pkg/md", ".build/blood/pkg/ansi",
     ]
 }

@@ -75,7 +75,14 @@ priv fn dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
         "reveal" => reveal(s, a[0]),
         "diagram" => {
             if !a[1].exists() { return s.error("Could not map the project dependencies.") }
-            report_document(s, a[0], "dependencies", a[1])
+            if a[0].get("disposed").flag() { return s.none() }
+            let options = s.obj().with("enableScripts", s.b(false)).with("localResourceRoots", s.list([]))
+            let title = s.s("Blood dependencies · ${a[0].get("folder").get("name").text()}")
+            let panel = s.window().call("createWebviewPanel", [
+                s.s("blood.dependencies"), title, s.code().get("ViewColumn").get("Beside"), options,
+            ])
+            panel.get("webview").set("html", a[1])
+            s.none()
         },
         "report" => s.get("reports").call("get", [a[0].uri_key()]),
         "output" => s.get("output").call("show", []),

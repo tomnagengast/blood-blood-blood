@@ -8,6 +8,8 @@ Package {
         Dep { name: "mcp.stdio", caps: [.Stdio] },
         Dep { name: "graph" },
         Dep { name: "mermaid" },
+        Dep { name: "md" },
+        Dep { name: "html" },
         Dep { name: "fuzzy" }
     ]
 }
