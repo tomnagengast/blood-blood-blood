@@ -1,0 +1,146 @@
+namespace insight
+
+@derive(std.Json)
+priv struct Location {
+    uri: str,
+    range: Range,
+}
+
+@derive(std.Json, Copy)
+priv struct Highlight {
+    range: Range,
+    kind: u64,
+}
+
+@derive(std.Json)
+priv struct Edit {
+    range: Range,
+    @std.Json(rename: "newText") new_text: str,
+}
+
+@derive(std.Json)
+priv struct WorkspaceEdit {
+    changes: Map<str, Vec<Edit>>,
+}
+
+priv fn location(d: Document, at: u64) -> Location {
+    Location { uri: d.uri.clone(), range: d.s.tokens[at].span }
+}
+
+priv fn definition(idx: Index, t: Target) -> str {
+    if t.at == 0 { return "null" }
+    let .Some(d) = idx.docs.get_view(t.key) else { return "null" }
+    std.json.encode(location(d, t.at))
+}
+
+priv fn implementations(idx: Index, t: Target) -> str {
+    let .Some(e) = entry(idx, t) else { return "null" }
+    let method = e.kind == .Method
+    let path = if method { container(e.path) } else { e.path.clone() }
+    let found: Vec<Location> = []
+    for doc in idx.docs.values_view() {
+        for pair in doc.impls {
+            let .Some(owner) = resolve(idx, doc, pair.interface, 0) else { continue }
+            let .Some(trait_def) = entry(idx, owner) else { continue }
+            if trait_def.path != path { continue }
+            if method {
+                let key = qualified(qualified(doc.ns, doc.s.word(pair.concrete).to_owned()), leaf(e.path))
+                let .Some(op) = exact(idx, key) else { continue }
+                let .Some(source) = idx.docs.get_view(op.key) else { continue }
+                found.push(location(source, op.at))
+            } else {
+                found.push(location(doc, pair.concrete))
+            }
+        }
+    }
+    std.json.encode(found)
+}
+
+priv fn occurrences(idx: Index, doc: Document, t: Target, name: str) -> Vec<u64> {
+    let found: Vec<u64> = []
+    if !doc.s.text.contains(name) { return found }
+    for i in 1..doc.s.len() {
+        if doc.s.word(i) != name { continue }
+        if resolve(idx, doc, i, 0) is .Some(hit) {
+            if hit == t { found.push(i) }
+        }
+    }
+    found
+}
+
+priv fn references(idx: Index, t: Target, include: bool) -> str {
+    let .Some(e) = entry(idx, t) else { return "null" }
+    let found: Vec<Location> = []
+    let name = if idx.docs.get_view(t.key) is .Some(owner) { owner.s.word(t.at).to_owned() } else { leaf(e.path) }
+    for doc in idx.docs.values_view() {
+        if e.path.is_empty() && e.kind != .Parameter && doc.uri != t.key { continue }
+        for i in occurrences(idx, doc, t, name) {
+            if include || doc.uri != t.key || i != t.at { found.push(location(doc, i)) }
+        }
+    }
+    std.json.encode(found)
+}
+
+priv fn highlights(idx: Index, doc: Document, at: u64, t: Target) -> str {
+    let found: Vec<Highlight> = []
+    for i in occurrences(idx, doc, t, doc.s.word(at)) {
+        let write = doc.defs.contains(i) || doc.s.word(i + 1) == "=" || doc.s.word(i - 1) == "mut"
+        found.push(Highlight { range: doc.s.tokens[i].span, kind: if write { 3 } else { 2 } })
+    }
+    std.json.encode(found)
+}
+
+priv fn editable(idx: Index, t: Target) -> bool {
+    if t.at == 0 { return false }
+    let .Some(e) = entry(idx, t) else { return false }
+    if e.kind == .Variant || e.kind == .Test { return false }
+    if e.path.is_empty() { return true }
+    let .Some(matches) = idx.globals.get_str(e.path) else { return false }
+    matches.len() == 1
+}
+
+priv fn identifier(word: str) -> bool {
+    if word.is_empty() || word == "_" || !std.text.is_ascii(word) { return false }
+    if word.byte(0) != '_' && !std.text.is_ascii_alpha(word.byte(0)) { return false }
+    for i in 1..word.len() {
+        let b = word.byte(i)
+        if b != '_' && !std.text.is_ascii_alnum(b) { return false }
+    }
+    match word {
+        "str" | "bool" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "f16" | "f32" | "f64" => return false,
+        _ => (),
+    }
+    let s = scan(word)
+    s.name(1) && s.tokens[1].tone != .Keyword
+}
+
+priv fn collides(idx: Index, d: Document, e: Entry, new_name: str) -> bool {
+    if !e.path.is_empty() {
+        return exact(idx, qualified(container(e.path), new_name)).is_some()
+    }
+    if global(idx, d.ns, new_name).is_some() { return true }
+    if d.by_name.get_view(new_name) is .Some(other) {
+        for at in other {
+            let .Some(def) = d.defs.get_view(at) else { continue }
+            if e.first < def.until && def.first < e.until { return true }
+        }
+    }
+    false
+}
+
+priv fn rename(idx: Index, t: Target, new_name: str) -> str {
+    if !editable(idx, t) || !identifier(new_name) { return "null" }
+    let .Some(e) = entry(idx, t) else { return "null" }
+    let .Some(owner) = idx.docs.get_view(t.key) else { return "null" }
+    if collides(idx, owner, e, new_name) { return "null" }
+    let name = owner.s.word(t.at)
+    let changes: Map<str, Vec<Edit>> = Map.new()
+    for doc in idx.docs.values_view() {
+        if e.path.is_empty() && e.kind != .Parameter && doc.uri != t.key { continue }
+        for i in occurrences(idx, doc, t, name) {
+            if doc.s.word(i - 1) != "." && local(doc, new_name, i).is_some() { return "null" }
+            changes.push_entry(doc.uri.clone(), Edit { range: doc.s.tokens[i].span, new_text: new_name.clone() })
+        }
+    }
+    std.json.encode(WorkspaceEdit { changes })
+}

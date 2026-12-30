@@ -1,0 +1,32 @@
+namespace insight
+
+/// Return a JSON LSP result. Unsupported or unresolved requests return JSON null.
+pub fn handle(idx: Index, method: str, params_json: str) -> str {
+    request(idx, method, std.json.Cursor.new(params_json)) ?? "null"
+}
+
+priv fn request(idx: Index, method: str, params: std.json.Cursor) -> str fails { std.json.Bad } {
+    let uri = params.field("textDocument")?.field("uri")?.as_str()?
+    let .Some(d) = idx.docs.get_view(uri) else { return "null" }
+    let pos = params.field("position")?.decode<Position>()?
+    let at = d.s.token_at(pos)
+    let .Some(t) = resolve(idx, d, at, 0) else { return "null" }
+    match method {
+        "textDocument/definition" => definition(idx, t),
+        "textDocument/typeDefinition" => {
+            let .Some(ty) = type_target(idx, d, t) else { return "null" }
+            definition(idx, ty)
+        },
+        "textDocument/implementation" => implementations(idx, t),
+        "textDocument/documentHighlight" => highlights(idx, d, at, t),
+        "textDocument/references" => {
+            let include = params.field("context")?.bool_or("includeDeclaration", true) ?? true
+            references(idx, t, include)
+        },
+        "textDocument/prepareRename" => {
+            if editable(idx, t) { std.json.encode(d.s.tokens[at].span) } else { "null" }
+        },
+        "textDocument/rename" => rename(idx, t, params.field("newName")?.as_str()?),
+        _ => "null",
+    }
+}

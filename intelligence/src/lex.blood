@@ -1,0 +1,234 @@
+namespace insight
+
+@derive(std.Json, Copy, Eq)
+priv struct Position {
+    line: u64,
+    character: u64,
+}
+
+@derive(std.Json, Copy, Eq)
+priv struct Range {
+    start: Position,
+    end: Position,
+}
+
+priv fn before(a: Position, b: Position) -> bool {
+    a.line < b.line || (a.line == b.line && a.character < b.character)
+}
+
+priv struct Token {
+    text: str,
+    tone: syntax.Tone,
+    span: Range,
+    lo: u64,
+    hi: u64,
+    parent: u64 = 0,
+    mate: u64 = 0,
+}
+
+pub struct Source {
+    text: str,
+    tokens: Vec<Token>,
+}
+
+pub fn Source.len(s: Source) -> u64 { s.tokens.len() }
+
+// Index zero is the absent token, including an unfinished delimiter's mate.
+pub fn Source.word(s: Source, i: u64) -> view str from s {
+    s.tokens[if i < s.len() { i } else { 0 }].text
+}
+
+pub fn Source.name(s: Source, i: u64) -> bool {
+    if i == 0 || i >= s.len() { return false }
+    match s.tokens[i].tone {
+        .Variable | .Function | .Parameter | .Type | .Property => true,
+        .Constant => s.word(i) != "true" && s.word(i) != "false",
+        .Keyword => match s.word(i) {
+            "self" | "Self" | "scope" | "fork" | "all" | "race" | "race_ok" | "with_timeout" => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+pub fn Source.after(s: Source, i: u64) -> u64 {
+    let mate = s.tokens[i].mate
+    if mate > i { mate + 1 } else { i + 1 }
+}
+
+pub fn Source.end(s: Source, i: u64) -> u64 {
+    let mate = s.tokens[i].mate
+    if mate > i { mate } else { s.len() }
+}
+
+pub fn Source.slice(s: Source, first: u64, after: u64) -> str {
+    if first == 0 || after <= first || after > s.len() { return "" }
+    s.text[s.tokens[first].lo..s.tokens[after - 1].hi].clone()
+}
+
+pub fn Source.next_at(s: Source, pos: Position) -> u64 {
+    let low = 1u64
+    let high = s.len()
+    while low < high {
+        let middle = low + (high - low) / 2
+        if before(s.tokens[middle].span.start, pos) { low = middle + 1 }
+        else { high = middle }
+    }
+    low
+}
+
+pub fn Source.token_at(s: Source, pos: Position) -> u64 {
+    let i = s.next_at(pos)
+    if i < s.len() && s.tokens[i].span.start == pos && s.name(i) { return i }
+    if i > 1 && !before(s.tokens[i - 1].span.end, pos) { return i - 1 }
+    0
+}
+
+pub fn Source.path_head(s: Source, tail: u64) -> u64 {
+    let i = tail
+    while i > 2 && s.word(i - 1) == "." && s.name(i - 2) { i -= 2 }
+    i
+}
+
+pub fn Source.path_tail(s: Source, start: u64) -> u64 {
+    let i = start
+    while s.word(i + 1) == "." && s.name(i + 2) { i += 2 }
+    i
+}
+
+pub fn Source.path(s: Source, first: u64, last: u64) -> str {
+    let value = ""
+    for i in first..=last { value.push(s.word(i)) }
+    value
+}
+
+priv fn utf16_width(word: str) -> u64 {
+    if std.text.is_ascii(word) { return word.len() }
+    std.utf16.utf8_to_utf16(word).len()
+}
+
+priv fn add_token(mut tokens: Vec<Token>, move text: str, tone: syntax.Tone, offset: u64, mut pos: Position) {
+    let start = pos
+    pos.character += utf16_width(text)
+    if tone == .Space || text.is_empty() { return }
+    tokens.push(Token {
+        lo: offset, hi: offset + text.len(), text, tone, span: Range { start, end: pos },
+    })
+}
+
+priv fn delimiter_width(text: str, i: u64) -> u64 {
+    if i + 1 == text.len() { return 1 }
+    let b = text.byte(i)
+    let next = text.byte(i + 1)
+    if (b == '-' || b == '=') && next == '>' { return 2 }
+    if b == '.' && next == '.' { return 2 }
+    if (b == '=' || b == '!' || b == '>' || b == '<') && next == '=' { return 2 }
+    if (b == '&' || b == '|' || b == '?') && b == next { return 2 }
+    1
+}
+
+priv fn expression_close(text: str, start: u64) -> u64 {
+    let lexer = syntax.start("blood")
+    let i = start
+    let nested = 0u64
+    while i < text.len() {
+        let run = syntax.next(mut lexer, text, i)
+        if run.end <= i { break }
+        if run.tone == .Punctuation {
+            for j in i..run.end {
+                if text.byte(j) == '{' { nested += 1 }
+                if text.byte(j) == '}' {
+                    if nested == 0 { return j }
+                    nested -= 1
+                }
+            }
+        }
+        i = run.end
+    }
+    text.len()
+}
+
+priv fn string_tokens(mut tokens: Vec<Token>, text: str, offset: u64, mut pos: Position, depth: u64) {
+    let start = 0u64
+    let i = 1u64
+    while i + 1 < text.len() {
+        if text.byte(i) == '\\' { i += 2; continue }
+        if text.byte(i) != '$' { i += 1; continue }
+        i += 1
+        let next = text.byte(i)
+        if next == '$' { i += 1; continue }
+        if next == '{' {
+            let end = expression_close(text, i + 1)
+            if end == text.len() { break }
+            add_token(mut tokens, text[start..i].clone(), .StringLit, offset + start, mut pos)
+            let lexer = syntax.start("blood")
+            let spans: Vec<syntax.Span> = []
+            syntax.lex_line(mut lexer, text[i..end + 1], mut spans)
+            append_spans(mut tokens, spans, text[i..end + 1], offset + i, mut pos, depth + 1)
+            i = end + 1
+            start = i
+        } else if next == '_' || std.text.is_ascii_alpha(next) {
+            add_token(mut tokens, text[start..i].clone(), .StringLit, offset + start, mut pos)
+            let name = i
+            while i < text.len() && (text.byte(i) == '_' || std.text.is_ascii_alnum(text.byte(i))) { i += 1 }
+            add_token(mut tokens, text[name..i].clone(), .Variable, offset + name, mut pos)
+            start = i
+        }
+    }
+    add_token(mut tokens, text[start..].clone(), .StringLit, offset + start, mut pos)
+}
+
+priv fn append_spans(mut tokens: Vec<Token>, spans: [syntax.Span], line: str, offset: u64, mut pos: Position, depth: u64) {
+    for span in spans {
+        let text: str = line[span.start..span.end]
+        if (span.tone == .Punctuation || span.tone == .Operator) && std.text.is_ascii(text) {
+            let i = 0u64
+            while i < text.len() {
+                let stop = i + delimiter_width(text, i)
+                add_token(mut tokens, text[i..stop].clone(), span.tone, offset + span.start + i, mut pos)
+                i = stop
+            }
+        } else if span.tone == .StringLit && depth < 8 && !text.is_empty() && text.byte(0) == 34u8 && text.contains("$")
+            && tokens[tokens.len() - 1].text != "test" && tokens[tokens.len() - 1].text != "prop" {
+            string_tokens(mut tokens, text, offset + span.start, mut pos, depth)
+        } else {
+            add_token(mut tokens, text.clone(), span.tone, offset + span.start, mut pos)
+        }
+    }
+}
+
+priv fn scan(text: str) -> Source {
+    let lexer = syntax.start("blood")
+    let spans: Vec<syntax.Span> = []
+    let zero = Position { line: 0, character: 0 }
+    let tokens: Vec<Token> = [Token { text: "", tone: .Plain, lo: 0, hi: 0, span: Range { start: zero, end: zero } }]
+    let line = 0u64
+    let lo = 0u64
+    while lo < text.len() {
+        let hi = lo
+        while hi < text.len() && text.byte(hi) != '\n' && text.byte(hi) != '\r' { hi += 1 }
+        syntax.lex_line(mut lexer, text[lo..hi], mut spans)
+        let pos = Position { line, character: 0 }
+        append_spans(mut tokens, spans, text[lo..hi], lo, mut pos, 0)
+        if hi < text.len() && text.byte(hi) == '\r' && hi + 1 < text.len() && text.byte(hi + 1) == '\n' { hi += 1 }
+        lo = hi + 1
+        line += 1
+    }
+    let parent = 0u64
+    for i in 1..tokens.len() {
+        tokens[i].parent = parent
+        match tokens[i].text {
+            "{" | "[" | "(" => parent = i,
+            "}" | "]" | ")" => {
+                let pair = match tokens[i].text { "}" => "{", "]" => "[", _ => "(" }
+                if parent != 0 && tokens[parent].text == pair {
+                    tokens[parent].mate = i
+                    tokens[i].mate = parent
+                    parent = tokens[parent].parent
+                }
+            },
+            _ => (),
+        }
+    }
+    Source { text: text.clone(), tokens }
+}

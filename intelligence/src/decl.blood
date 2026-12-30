@@ -1,0 +1,287 @@
+namespace insight
+
+@derive(Copy, Eq)
+priv enum Kind {
+    Namespace, Type, Struct, Enum, Interface, Function, Method, Parameter,
+    Variable, Property, Variant, Generic, Constant, Test,
+}
+
+priv fn item_kind(tag: str) -> Option<Kind> {
+    match tag {
+        "fn" => .Some(.Function),
+        "struct" => .Some(.Struct),
+        "enum" => .Some(.Enum),
+        "type" | "refined" => .Some(.Type),
+        "service" | "trait" => .Some(.Interface),
+        "bundle" | "layer" => .Some(.Namespace),
+        "const" => .Some(.Constant),
+        "test" | "prop" => .Some(.Test),
+        _ => .None,
+    }
+}
+
+priv fn qualified(owner: str, name: str) -> str {
+    if owner.is_empty() { name.clone() } else { "$owner.$name" }
+}
+
+priv fn leaf(path: str) -> str {
+    let i = path.rfind(".") ?? path.len()
+    if i == path.len() { path.clone() } else { path[i + 1..].clone() }
+}
+
+priv fn container(path: str) -> str {
+    path[..path.rfind(".") ?? 0].clone()
+}
+
+priv struct Entry {
+    kind: Kind,
+    signature: str,
+    doc: str = "",
+    path: str = "",
+    ty: str = "",
+    value: u64 = 0,
+    first: u64 = 0,
+    until: u64 = 0,
+    last: u64 = 0,
+    file: str = "",
+}
+
+priv fn visible(e: Entry, at: u64) -> bool {
+    e.first <= at && at < e.until
+}
+
+@derive(Copy)
+priv struct Implementation {
+    interface: u64,
+    concrete: u64,
+}
+
+priv struct Document {
+    impls: Vec<Implementation> = [],
+    uri: str,
+    s: Source,
+    ns: str,
+    defs: Map<u64, Entry>,
+    by_name: Map<str, Vec<u64>>,
+    owners: Map<u64, str>,
+}
+
+priv fn bind(mut d: Document, at: u64, move entry: Entry) {
+    if d.s.word(at) == "_" || d.defs.contains(at) { return }
+    d.by_name.push_entry(d.s.word(at).to_owned(), at)
+    d.defs.insert(at, move entry)
+}
+
+pub fn Source.docs(s: Source, first: u64) -> str {
+    let i = first
+    while i > 1 && s.word(i - 1).starts_with("///") { i -= 1 }
+    let lines: Vec<str> = []
+    for j in i..first { lines.push(s.word(j)[3..].trim()) }
+    std.text.join(lines, "\n")
+}
+
+pub fn Source.skip_angles(s: Source, open: u64) -> u64 {
+    if s.word(open) != "<" { return open }
+    let depth = 1u64
+    let i = open + 1
+    while i < s.len() {
+        match s.word(i) {
+            "<" => depth += 1,
+            ">" => {
+                depth -= 1
+                if depth == 0 { return i + 1 }
+            },
+            "{" | "}" | ";" | "=" | "fn" | "let" => break,
+            _ => (),
+        }
+        i = s.after(i)
+    }
+    open
+}
+
+pub fn Source.type_end(s: Source, start: u64) -> u64 {
+    let i = start
+    while s.word(i) == "view" || s.word(i) == "move" || s.word(i) == "mut" { i += 1 }
+    if s.word(i) == "[" || s.word(i) == "(" { return s.after(i) }
+    if !s.name(i) { return start }
+    s.skip_angles(s.path_tail(i) + 1)
+}
+
+pub fn Source.annotation(s: Source, i: u64) -> str {
+    if s.word(i) != ":" && s.word(i) != "->" { return "" }
+    s.slice(i + 1, s.type_end(i + 1))
+}
+
+pub fn Source.body(s: Source, start: u64) -> u64 {
+    let i = start
+    while i < s.len() {
+        match s.word(i) {
+            "{" => {
+                match s.word(i - 1) {
+                    "needs" | "fails" | "from" | "ensures" | "provide" => (),
+                    _ => return i,
+                }
+            },
+            ";" | "=" | "}" | "priv" | "pub" | "fn" | "let" => return i,
+            _ => (),
+        }
+        i = s.after(i)
+    }
+    s.len()
+}
+
+pub fn Source.expression_end(s: Source, start: u64) -> u64 {
+    let i = start
+    while i < s.len() {
+        if s.word(i) == ";" || s.word(i) == "}" || s.tokens[i].tone == .Comment { break }
+        if i > start && s.tokens[i].span.start.line != s.tokens[i - 1].span.end.line && s.word(i) != "." { break }
+        i = s.after(i)
+    }
+    i
+}
+
+priv fn binder(word: str) -> bool {
+    word == "mut" || word == "move" || word == "view"
+}
+
+pub fn Source.labels(s: Source, open: u64) -> Vec<u64> {
+    let names: Vec<u64> = []
+    if s.word(open) != "(" && s.word(open) != "{" { return names }
+    let i = open + 1
+    while i < s.end(open) {
+        if s.name(i) && s.word(i + 1) == ":" { names.push(i) }
+        i = s.after(i)
+    }
+    names
+}
+
+priv fn Document.fields(mut d: Document, owner: str, body: u64) {
+    for i in d.s.labels(body) {
+        let ty = d.s.annotation(i + 1)
+        let first = if d.s.word(i - 1) == "pub" || d.s.word(i - 1) == "priv" { i - 1 } else { i }
+        let field = Entry {
+            kind: .Property, path: qualified(owner, d.s.word(i).to_owned()), ty: ty.clone(),
+            signature: "${d.s.word(i)}: $ty", doc: d.s.docs(first),
+        }
+        bind(mut d, i, move field)
+    }
+}
+
+priv fn Document.variants(mut d: Document, owner: str, body: u64) {
+    let i = body + 1
+    while i < d.s.end(body) {
+        if d.s.name(i) {
+            let last = if d.s.word(i + 1) == "(" || d.s.word(i + 1) == "{" { d.s.after(i + 1) } else { i + 1 }
+            let variant = Entry {
+                kind: .Variant, path: qualified(owner, d.s.word(i).to_owned()), ty: owner.clone(),
+                signature: d.s.slice(i, last), doc: d.s.docs(i),
+            }
+            bind(mut d, i, move variant)
+            i = last
+        } else { i = d.s.after(i) }
+    }
+}
+
+priv fn Document.item(mut d: Document, start: u64, tag: Kind) {
+    if !d.s.name(start + 1) && tag != .Test { return }
+    if start + 1 >= d.s.len() { return }
+    let at = d.s.path_tail(start + 1)
+    let parent = d.s.tokens[start].parent
+    let owner = d.owners.lookup(parent) ?? d.ns.clone()
+    let name = d.s.path(start + 1, at)
+    let companion = at == start + 1 || std.text.is_ascii_upper(name.byte(0)) || d.by_name.contains(container(name))
+    let path = if tag == .Test { "" } else if companion { qualified(owner, name) } else { name.clone() }
+    let kind = if tag == .Function && (parent != 0 || (at > start + 1 && companion)) { Kind.Method } else { tag }
+    let first = start
+    while first > 1 {
+        match d.s.word(first - 1) {
+            "pub" | "priv" | "linear" | "shareable" | "extern" => first -= 1,
+            _ => break,
+        }
+    }
+    let args = d.s.skip_angles(at + 1)
+    let next = if d.s.word(args) == "(" { d.s.after(args) } else { args }
+    let body = d.s.body(next)
+    let block = d.s.word(body) == "{"
+    let expression = d.s.word(body) == "="
+    let until = if block { d.s.end(body) }
+        else if expression { d.s.expression_end(body + 1) } else { body }
+    let last = if block && until < d.s.len() { until } else { until - 1 }
+    let def = Entry {
+        kind, path: path.clone(), signature: d.s.slice(first, body), doc: d.s.docs(first),
+        ty: d.s.annotation(next), value: if expression { body + 1 } else { 0 }, last,
+    }
+    bind(mut d, at, move def)
+    if args > at + 1 {
+        for i in at + 2..args - 1 {
+            if d.s.name(i) && (d.s.word(i - 1) == "<" || d.s.word(i - 1) == ",") {
+                let generic = Entry { kind: .Generic, signature: d.s.word(i).to_owned(), first: at, until }
+                bind(mut d, i, move generic)
+            }
+        }
+    }
+    if d.s.word(args) == "(" {
+        for i in d.s.labels(args) {
+            let ty = d.s.annotation(i + 1)
+            let param = Entry {
+                kind: .Parameter, first: i, until, ty: ty.clone(), signature: "${d.s.word(i)}: $ty",
+            }
+            bind(mut d, i, move param)
+        }
+    }
+    if !block { return }
+    match tag {
+        .Struct => d.fields(path, body),
+        .Enum => d.variants(path, body),
+        .Interface | .Namespace => d.owners.insert(body, move path),
+        _ => (),
+    }
+}
+
+priv fn Document.local(mut d: Document, start: u64) {
+    let at = start + 1
+    if !d.s.name(at) { return }
+    let parent = d.s.tokens[start].parent
+    let ann = d.s.word(at + 1) == ":"
+    let after = if ann { d.s.type_end(at + 2) } else { at + 1 }
+    if d.s.word(after) != "=" { return }
+    let value = after + 1
+    let first = d.s.expression_end(value)
+    let binding = Entry {
+        kind: .Variable, signature: d.s.slice(start, after), ty: d.s.annotation(at + 1),
+        value, first, until: d.s.end(parent),
+    }
+    bind(mut d, at, move binding)
+}
+
+priv fn implementation(mut d: Document, start: u64) {
+    let first = d.s.skip_angles(start + 1)
+    if !d.s.name(first) { return }
+    let interface = d.s.path_tail(first)
+    let keyword = d.s.skip_angles(interface + 1)
+    if d.s.word(keyword) != "for" || !d.s.name(keyword + 1) { return }
+    let concrete = d.s.path_tail(keyword + 1)
+    let body = d.s.body(d.s.skip_angles(concrete + 1))
+    d.impls.push(Implementation { interface, concrete })
+    if d.s.word(body) == "{" {
+        let owner = qualified(d.ns, d.s.path(keyword + 1, concrete))
+        d.owners.insert(body, move owner)
+    }
+}
+
+priv fn document(uri: str, text: str) -> Document {
+    let d = Document { uri: uri.clone(), s: scan(text), ns: "", defs: Map.new(), by_name: Map.new(), owners: Map.new() }
+    for i in 1..d.s.len() {
+        let parent = d.s.tokens[i].parent
+        if d.s.word(i) == "namespace" && d.s.name(i + 1) {
+            d.ns = d.s.path(i + 1, d.s.path_tail(i + 1))
+        } else if d.s.word(i) == "impl" && parent == 0 {
+            implementation(mut d, i)
+        } else if d.s.word(i) == "let" {
+            d.local(i)
+        } else if parent == 0 || d.owners.contains(parent) {
+            if item_kind(d.s.word(i)) is .Some(tag) { d.item(i, tag) }
+        }
+    }
+    d
+}

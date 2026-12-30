@@ -1,0 +1,11 @@
+Package {
+    name: "insight"
+    src: "src"
+    deps: [
+        Dep { name: "bloodtree", source: .Path { path: "../parser" }, caps: [.Random] },
+        Dep { name: "syntax", source: .Path { path: "../.build/blood/pkg/syntax" }, caps: [] },
+        Dep { name: "fuzzy", source: .Path { path: "../.build/blood/pkg/fuzzy" }, caps: [] },
+        Dep { name: "trie", source: .Path { path: "../.build/blood/pkg/trie" }, caps: [] },
+    ]
+    caps: [.Random]
+}

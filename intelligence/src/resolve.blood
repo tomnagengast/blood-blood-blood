@@ -1,0 +1,135 @@
+namespace insight
+
+// Bound type chasing so incomplete files and circular initializers remain queryable.
+priv const MAX_HOPS: u64 = 12
+
+priv fn nominal(ty: str) -> str {
+    let name = ty.strip_prefix("view ") ?? ty.clone()
+    let cut = name.find("<") ?? name.len()
+    name[..cut].trim()
+}
+
+priv fn primitive(s: Source, i: u64) -> str {
+    if i == 0 || i >= s.len() { return "" }
+    let word = s.word(i)
+    if word == "true" || word == "false" { return "bool" }
+    if s.tokens[i].tone == .StringLit { return if word.starts_with("'") { "u8" } else { "str" } }
+    if s.tokens[i].tone != .Number { return "" }
+    for suffix in ["i64", "u64", "i32", "u32", "i16", "u16", "u8", "f32", "f64"] {
+        if word.ends_with(suffix) { return suffix.clone() }
+    }
+    if word.contains(".") { "f64" } else { "i64" }
+}
+
+pub fn Source.callee(s: Source, open: u64) -> u64 {
+    if open <= 1 || s.word(open) != "(" { return 0 }
+    let end = open - 1
+    if s.word(end) == ">" {
+        let depth = 1u64
+        while end > 1 && depth > 0 {
+            end -= 1
+            match s.word(end) {
+                "<" => depth -= 1,
+                ">" => depth += 1,
+                ";" | "{" | "}" | "=" => return 0,
+                _ => (),
+            }
+        }
+        if end == 1 { return 0 }
+        end -= 1
+    }
+    if s.name(end) { end } else { 0 }
+}
+
+priv fn type_of(idx: Index, target: Target, depth: u64) -> str {
+    if depth > MAX_HOPS { return "" }
+    let .Some(e) = entry(idx, target) else { return "" }
+    if !e.ty.is_empty() { return e.ty.clone() }
+    match e.kind {
+        .Type | .Struct | .Enum | .Interface => return e.path.clone(),
+        _ => (),
+    }
+    if target.at == 0 {
+        let s = scan(e.signature)
+        for i in 1..s.len() {
+            if s.tokens[i].parent == 0 && s.word(i) == "->" { return s.annotation(i) }
+        }
+        return ""
+    }
+    let .Some(d) = idx.docs.get_view(target.key) else { return "" }
+    let i = e.value
+    if i == 0 || i >= d.s.len() { return "" }
+    if d.s.name(i) {
+        let last = d.s.path_tail(i)
+        if resolve(idx, d, last, depth + 1) is .Some(value) {
+            return type_of(idx, value, depth + 1)
+        }
+    }
+    primitive(d.s, i)
+}
+
+priv fn receiver(idx: Index, d: Document, dot: u64, depth: u64) -> str {
+    if dot <= 1 || depth > MAX_HOPS { return "" }
+    let at = dot - 1
+    if d.s.word(at) == ")" {
+        at = d.s.callee(d.s.tokens[at].mate)
+    }
+    if !d.s.name(at) { return primitive(d.s, at) }
+    if resolve(idx, d, at, depth + 1) is .Some(t) {
+        return nominal(type_of(idx, t, depth + 1))
+    }
+    ""
+}
+
+priv fn member(idx: Index, d: Document, ty: str, name: str) -> Option<Target> {
+    if ty.is_empty() { return .None }
+    let path = qualified(ty, name)
+    if global(idx, d.ns, path) is .Some(t) { return .Some(move t) }
+    if ty == "str" { return exact(idx, "std.text.$name") }
+    .None
+}
+
+priv fn argument_label(idx: Index, d: Document, open: u64, name: str, depth: u64) -> Option<Target> {
+    let callee = d.s.callee(open)
+    if callee == 0 || d.defs.contains(callee) { return .None }
+    let .Some(t) = resolve(idx, d, callee, depth + 1) else { return .None }
+    let .Some(owner) = idx.docs.get_view(t.key) else { return .None }
+    let args = owner.s.skip_angles(t.at + 1)
+    for label in owner.s.labels(args) {
+        if owner.s.word(label) == name {
+            return .Some(Target { key: t.key.clone(), at: label })
+        }
+    }
+    .None
+}
+
+priv fn resolve(idx: Index, d: Document, at: u64, depth: u64) -> Option<Target> {
+    if depth > MAX_HOPS || !d.s.name(at) { return .None }
+    if d.defs.contains(at) { return .Some(Target { key: d.uri.clone(), at }) }
+    let word = d.s.word(at).to_owned()
+    if d.s.word(at - 1) == "." {
+        let ty = receiver(idx, d, at - 1, depth)
+        if !ty.is_empty() { return member(idx, d, ty, word) }
+        let head = d.s.path_head(at)
+        if head == at || local(d, d.s.word(head), head).is_some() { return .None }
+        return global(idx, d.ns, d.s.path(head, at))
+    }
+    let parent = d.s.tokens[at].parent
+    if d.s.word(at + 1) == ":" && d.s.word(parent) == "(" {
+        return argument_label(idx, d, parent, word, depth)
+    }
+    if d.s.word(at + 1) == ":" && parent > 1 && d.s.word(parent) == "{" && d.s.name(parent - 1) {
+        let ty = d.s.path(d.s.path_head(parent - 1), parent - 1)
+        return member(idx, d, ty, word)
+    }
+    if local(d, word, at) is .Some(t) { return .Some(move t) }
+    global(idx, d.ns, word)
+}
+
+priv fn type_target(idx: Index, d: Document, t: Target) -> Option<Target> {
+    let name = nominal(type_of(idx, t, 0))
+    if idx.docs.get_view(t.key) is .Some(owner) {
+        return global(idx, owner.ns, name)
+    }
+    global(idx, d.ns, name)
+}

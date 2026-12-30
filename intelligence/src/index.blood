@@ -1,0 +1,114 @@
+namespace insight
+
+// The key is the owning document URI, or the compiler map path for a read-only item.
+@derive(Eq)
+priv struct Target {
+    key: str,
+    at: u64 = 0,
+}
+
+/// Workspace snapshots take precedence over the compiler's public declaration map.
+pub struct Index {
+    priv docs: Map<str, Document>,
+    priv globals: trie.RadixMap<Vec<Target>>,
+    priv library: trie.RadixMap<Entry>,
+}
+
+pub fn Index.new() -> Index {
+    Index { docs: Map.new(), globals: trie.RadixMap.new(), library: trie.RadixMap.new() }
+}
+
+pub fn remove(mut idx: Index, uri: str) {
+    let .Some(d) = idx.docs.remove(uri) else { return }
+    for e in d.defs.values_view() {
+        if e.path.is_empty() { continue }
+        let .Some(old) = idx.globals.remove_str(e.path) else { continue }
+        let kept = old.filter { t => t.key != uri }
+        if !kept.is_empty() { idx.globals.insert_str(e.path, move kept) }
+    }
+}
+
+pub fn update(mut idx: Index, uri: str, source: str) {
+    if idx.docs.get_view(uri) is .Some(previous) {
+        if previous.s.text == source { return }
+    }
+    remove(mut idx, uri)
+    let d = document(uri, source)
+    for at in d.defs.keys_view() {
+        let .Some(e) = d.defs.get_view(at) else { continue }
+        if e.path.is_empty() { continue }
+        let candidates = idx.globals.remove_str(e.path) ?? []
+        candidates.push(Target { key: uri.clone(), at })
+        idx.globals.insert_str(e.path, move candidates)
+    }
+    idx.docs.insert(uri.clone(), move d)
+}
+
+priv fn read_catalog(json: str) -> trie.RadixMap<Entry> fails { std.json.Bad } {
+    let result: trie.RadixMap<Entry> = trie.RadixMap.new()
+    let rows = std.json.Cursor.new(json)
+    while rows.next_elem()? is .Some(row) {
+        let signature = row.str_or("sig", "")?
+        if !signature.starts_with("pub ") { continue }
+        let .Some(kind) = item_kind(row.str_or("kind", "")?) else { continue }
+        let path = row.field("name")?.as_str()?
+        let item = Entry {
+            kind, signature, path: path.clone(), file: row.str_or("file", "")?, doc: row.str_or("doc", "")?,
+        }
+        result.insert_str(path, move item)
+    }
+    result
+}
+
+/// Replace the catalog atomically. A partial compiler response keeps the previous map.
+pub fn catalog(mut idx: Index, json: str) {
+    let incoming = read_catalog(json) catch { std.json.Bad { .. } => return }
+    idx.library = move incoming
+}
+
+priv fn entry(idx: Index, t: Target) -> Option<view Entry> from idx {
+    if t.at == 0 { return idx.library.get_str(t.key) }
+    let .Some(d) = idx.docs.get_view(t.key) else { return .None }
+    d.defs.get_view(t.at)
+}
+
+priv fn covered(idx: Index, e: Entry) -> bool {
+    if idx.globals.contains_str(e.path) { return true }
+    if e.file.is_empty() || e.path.starts_with("std.") { return false }
+    for uri in idx.docs.keys_view() {
+        if uri.ends_with(e.file) && (uri.len() == e.file.len() || uri.byte(uri.len() - e.file.len() - 1) == '/') {
+            return true
+        }
+    }
+    false
+}
+
+priv fn exact(idx: Index, path: str) -> Option<Target> {
+    if idx.globals.get_str(path) is .Some(candidates) {
+        if candidates.len() == 1 { return .Some(candidates[0].clone()) }
+        return .None
+    }
+    if idx.library.get_str(path) is .Some(e) {
+        if !covered(idx, e) { return .Some(Target { key: path.clone() }) }
+    }
+    .None
+}
+
+priv fn global(idx: Index, ns: str, name: str) -> Option<Target> {
+    if name.is_empty() { return .None }
+    let relative = qualified(ns, name)
+    if idx.globals.contains_str(relative) || idx.library.contains_str(relative) { return exact(idx, relative) }
+    if idx.globals.contains_str(name) || idx.library.contains_str(name) { return exact(idx, name) }
+    exact(idx, "std.$name")
+}
+
+priv fn local(d: Document, name: str, at: u64) -> Option<Target> {
+    let .Some(named) = d.by_name.get_view(name) else { return .None }
+    let best = 0u64
+    for i in named {
+        let .Some(e) = d.defs.get_view(i) else { continue }
+        if i > best && visible(e, at) { best = i }
+    }
+    if best == 0 { return .None }
+    .Some(Target { key: d.uri.clone(), at: best })
+}

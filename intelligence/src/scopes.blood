@@ -1,0 +1,62 @@
+namespace insight
+
+pub fn Source.at_byte(s: Source, offset: u64) -> u64 {
+    let lo = 1u64
+    let hi = s.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if s.tokens[mid].lo < offset { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+priv fn bind_pattern(mut d: Document, from: u64, to: u64, start: u64, end: u64) {
+    for at in from..to {
+        if !d.s.name(at) || d.s.word(at - 1) == "." || d.s.word(at + 1) == "." { continue }
+        if d.s.word(at + 1) == "{" || d.s.word(at + 1) == "(" || d.s.word(at + 1) == ":" { continue }
+        if d.defs.modify(at, |mut e: Entry| -> () {
+            if e.kind == .Variable { e.first = start; e.until = end }
+        }) { continue }
+        let binding = Entry { kind: .Variable, signature: "let ${d.s.word(at)}", first: start, until: end }
+        bind(mut d, at, move binding)
+    }
+}
+
+priv fn apply_scopes(mut d: Document, nodes: [bloodtree.Node]) {
+    for n in nodes {
+        if n.field != "pattern" && n.field != "name" { continue }
+        let .Some(parent) = n.parent else { continue }
+        if parent >= nodes.len() { continue }
+        let p = nodes[parent]
+        let from = d.s.at_byte(n.start)
+        let to = d.s.at_byte(n.end)
+        if from >= to { continue }
+        let end = d.s.at_byte(p.end)
+        match p.kind {
+            "let_statement" => {
+                let until = d.s.end(d.s.tokens[from].parent)
+                bind_pattern(mut d, from, to, end, until)
+            },
+            "match_arm" => bind_pattern(mut d, from, to, to, end),
+            "for_expr" => {
+                let first = to
+                while first < end && d.s.word(first) != "{" { first = d.s.after(first) }
+                bind_pattern(mut d, from, to, first, end)
+            },
+            "closure_parameter" | "loop_state" => {
+                let .Some(owner) = p.parent else { continue }
+                if owner >= nodes.len() { continue }
+                let scope_end = d.s.at_byte(nodes[owner].end)
+                let ty = d.s.annotation(from + 1)
+                let e = Entry { kind: .Variable, signature: d.s.slice(from, end), first: end, until: scope_end, ty }
+                bind(mut d, from, move e)
+            },
+            _ => (),
+        }
+    }
+}
+
+/// Refine lexical bindings using a Tree-sitter snapshot of the same open buffer.
+pub fn scopes(mut idx: Index, uri: str, nodes: [bloodtree.Node]) {
+    let _ = idx.docs.modify(uri, |mut d: Document| -> () { apply_scopes(mut d, nodes) })
+}
