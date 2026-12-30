@@ -14,7 +14,7 @@ If LegacyCodeHQ Blood is enabled, it retains control of compiler features by def
 
 - Type `std.text.` or a project namespace followed by a dot. Suggestions show public names, signatures and documentation from `blood map`. These are namespace completions, without type inference for local variables.
 - Place the cursor on a symbol and run **Blood: Find Direct Callers**. Pick a caller to open its declaration. The compiler resolves names through `blood show --callers`.
-- Run **Blood: Check Project**, **Lint Project**, **Build Project** or **Run Project** from the Command Palette. Tasks run in the active editor’s workspace folder. Save edits first since CLI commands read files from disk.
+- Run **Blood: Check Project**, **Lint Project**, **Build Project** or **Run Project** from the Command Palette. Click a lint finding in Problems to open its source line. Tasks run in the active editor’s workspace folder. Save edits first since CLI commands read files from disk.
 
 ## Test Explorer
 

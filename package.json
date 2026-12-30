@@ -111,6 +111,27 @@
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       }
+    ],
+    "problemMatchers": [
+      {
+        "name": "blood-lint",
+        "label": "Blood lint",
+        "owner": "blood-lint",
+        "source": "Blood lint",
+        "fileLocation": [
+          "relative",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(.+?):(\\d+):(\\d+): (warning|error|advice) lint\\[([^\\]]+)\\](?: \\([^)]*\\))?: (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "severity": 4,
+          "code": 5,
+          "message": 6
+        }
+      }
     ]
   },
   "scripts": {

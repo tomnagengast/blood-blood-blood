@@ -83,8 +83,10 @@ exports.register = function register(context, enabled, compilerPath) {
           return window.showErrorMessage('Blood: ' + error.message)
         }
       }
-      const process = new vscode.ProcessExecution(compilerPath(), [verb], { cwd: folder.uri.fsPath })
-      const task = new vscode.Task({ type: 'blood', verb }, folder, verb, 'Blood', process)
+      const args = verb === 'lint' ? ['lint', '--no-color'] : [verb]
+      const process = new vscode.ProcessExecution(compilerPath(), args, { cwd: folder.uri.fsPath })
+      const task = new vscode.Task({ type: 'blood', verb }, folder, verb, 'Blood', process,
+        verb === 'lint' ? ['$blood-lint'] : [])
       if (verb === 'build' || verb === 'check') task.group = vscode.TaskGroup.Build
       await vscode.tasks.executeTask(task)
     }))
