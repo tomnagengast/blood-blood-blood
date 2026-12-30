@@ -1,0 +1,145 @@
+namespace addon
+
+priv fn debug_register(s: V) needs { Node } {
+    let debug = s.code().get("debug")
+    let provider = s.obj().with("resolveDebugConfiguration", s.bind("debug.resolve", []))
+    let factory = s.obj().with("createDebugAdapterDescriptor", s.bind("debug.adapter", []))
+    s.keep(debug.call("registerDebugConfigurationProvider", [s.s("blood"), provider]))
+    s.keep(debug.call("registerDebugAdapterDescriptorFactory", [s.s("blood"), factory]))
+}
+
+priv fn debug_start(s: V, p: V) -> V needs { Node } {
+    let config = s.obj().with("type", s.s("blood")).with("request", s.s("launch")).with("name", s.s("Debug Blood"))
+    s.code().get("debug").call("startDebugging", [p.get("folder"), config])
+}
+
+priv fn debug_resolve(s: V, folder: V, config: V, token: V) -> V needs { Node } {
+    let uri = if folder.exists() { folder.get("uri") }
+        else { s.window().get("activeTextEditor").get("document").get("uri") }
+    let p = s.project(uri)
+    if !enabled(s) || !p.exists() {
+        let _ = s.error("Debugging needs a trusted Blood workspace with compiler features enabled.")
+        return s.none()
+    }
+    if !p.get("manifest").flag() {
+        let _ = s.error("Open the folder containing package.blood or workspace.blood to debug.")
+        return s.none()
+    }
+    if config.get("request").exists() && config.get("request").text() != "launch" {
+        let _ = s.error("Choose a Blood launch configuration to build and debug a program.")
+        return s.none()
+    }
+    p.get("ready").get("promise").call("then", [s.bind("debug.ready", [config, token])])
+}
+
+priv fn debug_cancelled(job: V) -> bool needs { Node } {
+    job.get("token").get("isCancellationRequested").flag() || job.get("project").get("disposed").flag()
+}
+
+priv fn debug_finish(s: V, job: V, result: V, message: str) -> V needs { Node } {
+    let _ = job.get("subscription").call("dispose", [])
+    if message != "" { let _ = s.error(message) }
+    job.call("resolve", [result])
+}
+
+priv fn debug_exec(s: V, job: V, exe: V, args: V, callback: str) needs { Node } {
+    let options = s.obj().with("cwd", job.get("project").get("cwd")).with("windowsHide", s.b(true))
+    if callback == "debug.probed" { options.set("timeout", s.n(5000)) }
+    let child = s.builtin("child_process").call("execFile", [exe, args, options, s.bind(callback, [job])])
+    job.set("child", child)
+}
+
+priv fn debug_ready(s: V, config: V, token: V, p: V) -> V needs { Node } {
+    if !p.exists() || p.get("disposed").flag() || token.get("isCancellationRequested").flag() { return s.none() }
+    let custom = s.setting("lldbDapPath").text().trim()
+    if custom.contains("\0") {
+        let _ = s.error("Set vscode-blood.lldbDapPath to a valid lldb-dap executable path.")
+        return s.none()
+    }
+    let job = s.promise().with("project", p).with("config", config).with("token", token).with("custom", s.b(custom != ""))
+    job.set("subscription", token.call("onCancellationRequested", [s.bind("debug.cancel", [job])]))
+    if custom == "" && s.global().get("process").get("platform").text() == "darwin" {
+        debug_exec(s, job, s.s("/usr/bin/xcrun"), s.strings(["--find", "lldb-dap"]), "debug.probed")
+    } else {
+        let adapter = if custom != "" { s.s(custom) } else { s.s("lldb-dap") }
+        job.set("adapter", adapter)
+        debug_exec(s, job, adapter, s.strings(["--version"]), "debug.probed")
+    }
+    job.get("promise")
+}
+
+priv fn debug_probed(s: V, job: V, error: V, stdout: V) -> V needs { Node } {
+    if debug_cancelled(job) { return debug_finish(s, job, s.none(), "") }
+    let adapter = job.get("adapter")
+    if !adapter.exists() {
+        if error.exists() || stdout.text().trim() == "" {
+            job.set("adapter", s.s("lldb-dap"))
+            debug_exec(s, job, job.get("adapter"), s.strings(["--version"]), "debug.probed")
+            return s.none()
+        }
+        adapter = s.s(stdout.text().trim())
+    }
+    let config = job.get("config")
+    if error.exists() {
+        if job.get("custom").flag() {
+            return debug_finish(s, job, s.none(), "Could not run the debugger configured in vscode-blood.lldbDapPath.")
+        }
+        if !s.code().get("extensions").call("getExtension", [s.s("vadimcn.vscode-lldb")]).exists() {
+            return debug_finish(s, job, s.none(), "Install lldb-dap or CodeLLDB on this workspace host, or set vscode-blood.lldbDapPath.")
+        }
+        config.set("type", s.s("lldb"))
+    } else {
+        config.set("type", s.s("blood"))
+        config.set("__bloodAdapter", adapter)
+    }
+    debug_build(s, job, config)
+}
+
+priv fn debug_build(s: V, job: V, config: V) -> V needs { Node } {
+    let p = job.get("project")
+    let storage = s.get("context").get("storageUri").get("fsPath")
+    if !storage.exists() { return debug_finish(s, job, s.none(), "Open a workspace folder to debug Blood.") }
+    let index = p.get("folder").get("index").number()
+    let suffix = if s.global().get("process").get("platform").text() == "win32" { ".exe" } else { "" }
+    let program = s.builtin("path").call("join", [storage, s.s("debug"), s.s("blood-$index$suffix")])
+    config.set("request", s.s("launch"))
+    config.set("program", program)
+    if !config.get("name").exists() { config.set("name", s.s("Debug Blood")) }
+    if !config.get("cwd").exists() { config.set("cwd", p.get("cwd")) }
+    let args = s.strings(["build", "--dev", "--symbols", "-o"])
+    args.push(program)
+    let entry = config.get("entry").text().trim()
+    if entry.starts_with("-") || entry.contains("\0") {
+        return debug_finish(s, job, s.none(), "Set entry to a Blood symbol such as demo.main.")
+    }
+    if entry != "" { args.push(s.s(entry)) }
+    s.log("Building Blood program with debug symbols")
+    debug_exec(s, job, p.get("compiler"), args, "debug.built")
+    s.none()
+}
+
+priv fn debug_built(s: V, job: V, error: V, stdout: V, stderr: V) -> V needs { Node } {
+    if debug_cancelled(job) { return debug_finish(s, job, s.none(), "") }
+    for output in [stdout, stderr] {
+        let message = output.text().trim()
+        if message != "" { s.log(message) }
+    }
+    if error.exists() {
+        s.log(error.get("message").text())
+        let _ = s.get("output").call("show", [s.b(true)])
+        return debug_finish(s, job, s.none(), "Debug build failed. See the Blood output channel.")
+    }
+    debug_finish(s, job, job.get("config"), "")
+}
+
+priv fn debug_dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
+    match action {
+        "debug.resolve" => debug_resolve(s, a[0], a[1], a[2]),
+        "debug.ready" => debug_ready(s, a[0], a[1], a[2]),
+        "debug.probed" => debug_probed(s, a[0], a[1], a[2]),
+        "debug.built" => debug_built(s, a[0], a[1], a[2], a[3]),
+        "debug.cancel" => a[0].get("child").call("kill", []),
+        "debug.adapter" => s.code().get("DebugAdapterExecutable").make([a[0].get("configuration").get("__bloodAdapter")]),
+        _ => s.none(),
+    }
+}
