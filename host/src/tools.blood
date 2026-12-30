@@ -2,7 +2,7 @@ namespace addon
 
 priv fn register_tools(s: V) needs { Node } {
     for cmd in ["new", "sample"] {
-        s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.$cmd"), s.bind("new.start", [s.b(cmd == "sample")])]))
+        s.keep(s.commands().call("registerCommand", [s.s("blood-blood-blood.$cmd"), s.bind("new.start", [s.b(cmd == "sample")])]))
     }
     let provider = s.obj().with("provideTasks", s.bind("task.provide", [])).with("resolveTask", s.bind("task.resolve", []))
     s.keep(s.code().get("tasks").call("registerTaskProvider", [s.s("blood"), provider]))
@@ -12,14 +12,14 @@ priv fn register_tools(s: V) needs { Node } {
         commands.push(verb.clone())
     }
     for verb in commands {
-        s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.$verb"), s.bind("tool", [s.s(verb)])]))
+        s.keep(s.commands().call("registerCommand", [s.s("blood-blood-blood.$verb"), s.bind("tool", [s.s(verb)])]))
     }
     s.set("reports", s.map())
     s.set("reportsChanged", s.code().get("EventEmitter").make([]))
     s.keep(s.get("reportsChanged"))
     let provider = s.obj().with("onDidChange", s.get("reportsChanged").get("event")).with("provideTextDocumentContent", s.bind("report", []))
     s.keep(s.workspace().call("registerTextDocumentContentProvider", [s.s("blood-report"), provider]))
-    s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.output"), s.bind("output", [])]))
+    s.keep(s.commands().call("registerCommand", [s.s("blood-blood-blood.output"), s.bind("output", [])]))
 }
 
 priv fn tool(s: V, verb: V, resource: V) -> V needs { Node } {

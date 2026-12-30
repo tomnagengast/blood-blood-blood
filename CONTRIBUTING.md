@@ -37,7 +37,7 @@ Install the VSIX matching the workspace host in an isolated profile. Use **Blood
 
 - In `src/main.blood`, press F12 on `bpm`. It should open the declaration in `src/tempo.🩸`. Rename it in the preview and check that the call in the other file is included.
 - Run all three tests. Change the expected value of the first assertion to `121`, save and rerun. The failure should link to the assertion and show actual `120` versus expected `121`. Restore `120`.
-- In a continuous run with `vscode-blood.affectedTestsOnSave` enabled, save `src/tempo.🩸` and check that the three tests rerun. Check a manifest save with the same selection.
+- In a continuous run with `blood-blood-blood.affectedTestsOnSave` enabled, save `src/tempo.🩸` and check that the three tests rerun. Check a manifest save with the same selection.
 - Run the project and check for `120 BPM`. With LLDB installed, set a breakpoint in `bpm` and inspect `taps` and `seconds` for `16` and `8`.
 - Save a benchmark named `main`, then compare with it. The report should include `tempo.bench_bpm` and both median times.
 - In a disposable, clean Git checkout, preview a migration from a previous compiler pin. Confirm it, check the diff and verify that **Check Project** starts in that folder.

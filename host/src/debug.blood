@@ -54,7 +54,7 @@ priv fn debug_ready(s: V, config: V, token: V, p: V) -> V needs { Node } {
     if !p.exists() || p.get("disposed").flag() || token.get("isCancellationRequested").flag() { return s.none() }
     let custom = s.setting("lldbDapPath").text().trim()
     if custom.contains("\0") {
-        let _ = s.error("Set vscode-blood.lldbDapPath to a valid lldb-dap executable path.")
+        let _ = s.error("Set blood-blood-blood.lldbDapPath to a valid lldb-dap executable path.")
         return s.none()
     }
     let job = s.promise().with("project", p).with("config", config).with("token", token).with("custom", s.b(custom != ""))
@@ -83,10 +83,10 @@ priv fn debug_probed(s: V, job: V, error: V, stdout: V) -> V needs { Node } {
     let config = job.get("config")
     if error.exists() {
         if job.get("custom").flag() {
-            return debug_finish(s, job, s.none(), "Could not run the debugger configured in vscode-blood.lldbDapPath.")
+            return debug_finish(s, job, s.none(), "Could not run the debugger configured in blood-blood-blood.lldbDapPath.")
         }
         if !s.code().get("extensions").call("getExtension", [s.s("vadimcn.vscode-lldb")]).exists() {
-            return debug_finish(s, job, s.none(), "Install lldb-dap or CodeLLDB on this workspace host, or set vscode-blood.lldbDapPath.")
+            return debug_finish(s, job, s.none(), "Install lldb-dap or CodeLLDB on this workspace host, or set blood-blood-blood.lldbDapPath.")
         }
         config.set("type", s.s("lldb"))
     } else {

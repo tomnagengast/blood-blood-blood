@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+Settings and commands now use the `blood-blood-blood` prefix. Update custom settings and keybindings to use the new IDs, such as `blood-blood-blood.documentStyle` and `blood-blood-blood.run`.
+
 ## 0.3.1
 
 Use the [blood-lang.org](https://blood-lang.org/) icon for the extension and Blood files, and its single drop in the Activity Bar.

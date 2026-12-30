@@ -7,7 +7,7 @@ priv fn register_explorer(s: V) needs { Node } {
     let provider = s.obj().with("onDidChangeTreeData", changed.get("event"))
         .with("getTreeItem", s.bind("explorer.item", []))
         .with("getChildren", s.bind("explorer.children", []))
-    s.keep(s.window().call("registerTreeDataProvider", [s.s("vscode-blood.projects"), provider]))
+    s.keep(s.window().call("registerTreeDataProvider", [s.s("blood-blood-blood.projects"), provider]))
     s.keep(s.code().get("languages").call("onDidChangeDiagnostics", [s.bind("explorer.diagnostics", [])]))
     let locks = s.workspace().call("createFileSystemWatcher", [s.s("**/package.lock")])
     s.keep(locks)
@@ -26,7 +26,7 @@ priv fn refresh_explorer(s: V) needs { Node } {
 
 priv fn projects_changed(s: V) needs { Node } {
     let active = s.get("projects").get("size").number() > 0
-    let _ = s.commands().call("executeCommand", [s.s("setContext"), s.s("vscode-blood.hasProjects"), s.b(active)])
+    let _ = s.commands().call("executeCommand", [s.s("setContext"), s.s("blood-blood-blood.hasProjects"), s.b(active)])
     refresh_explorer(s)
 }
 
@@ -42,7 +42,7 @@ priv fn group(s: V, p: V, key: str, label: str, icon: str) -> V needs { Node } {
 }
 
 priv fn project_action(s: V, p: V, verb: str, icon: str) -> V needs { Node } {
-    let command = "vscode-blood.$verb"
+    let command = "blood-blood-blood.$verb"
     let title = s.get("explorerTitles").get(command)
     let args = s.list([p.get("folder").get("uri")])
     let action = s.obj().with("command", s.s(command)).with("title", title).with("arguments", args)

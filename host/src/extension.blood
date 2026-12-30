@@ -5,7 +5,7 @@ pub fn V.workspace(s: V) -> V needs { Node } { s.code().get("workspace") }
 pub fn V.window(s: V) -> V needs { Node } { s.code().get("window") }
 pub fn V.commands(s: V) -> V needs { Node } { s.code().get("commands") }
 pub fn V.config(s: V, uri: V) -> V needs { Node } {
-    s.workspace().call("getConfiguration", [s.s("vscode-blood"), uri])
+    s.workspace().call("getConfiguration", [s.s("blood-blood-blood"), uri])
 }
 pub fn V.setting(s: V, key: str) -> V needs { Node } {
     s.config(s.none()).call("get", [s.s(key)])
@@ -29,7 +29,7 @@ priv fn activate(s: V, context: V) -> V needs { Node } {
     s.set("output", s.window().call("createOutputChannel", [s.s("Blood")]))
     s.keep(s.get("output"))
     register_providers(s)
-    s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.updateExpectation"), s.bind("test.update", [])]))
+    s.keep(s.commands().call("registerCommand", [s.s("blood-blood-blood.updateExpectation"), s.bind("test.update", [])]))
     watch_projects(s)
     register_ai(s)
     register_tools(s)
@@ -51,12 +51,12 @@ priv fn dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
         "restart" => restart(s),
         "version" => compiler_ready(s, a[0], a[1], a[2]),
         "chooseCompiler" => {
-            if a[0].exists() { return s.commands().call("executeCommand", [s.s("workbench.action.openSettings"), s.s("vscode-blood.compilerPath")]) }
+            if a[0].exists() { return s.commands().call("executeCommand", [s.s("workbench.action.openSettings"), s.s("blood-blood-blood.compilerPath")]) }
             s.none()
         },
         "config" => {
-            if a[0].call("affectsConfiguration", [s.s("vscode-blood.compilerPath")]).flag() ||
-                a[0].call("affectsConfiguration", [s.s("vscode-blood.compilerFeatures")]).flag() { return restart(s) }
+            if a[0].call("affectsConfiguration", [s.s("blood-blood-blood.compilerPath")]).flag() ||
+                a[0].call("affectsConfiguration", [s.s("blood-blood-blood.compilerFeatures")]).flag() { return restart(s) }
             s.none()
         },
         "open" | "save" | "close" => document_event(s, action, a[0]),

@@ -16,7 +16,7 @@ priv fn register_ai(s: V) needs { Node } {
         .with("provideMcpServerDefinitions", s.bind("servers", []))
         .with("resolveMcpServerDefinition", s.bind("resolveServer", []))
     s.keep(s.code().get("lm").call("registerMcpServerDefinitionProvider", [s.s("blood"), provider]))
-    s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.ai"), s.bind("ai", [])]))
+    s.keep(s.commands().call("registerCommand", [s.s("blood-blood-blood.ai"), s.bind("ai", [])]))
 }
 
 priv fn servers(s: V) -> V needs { Node } {

@@ -3,7 +3,7 @@
   "publisher": "tomnagengast",
   "displayName": "Blood Blood Blood",
   "description": "Blood language support for VS Code, written in Blood, for those who love Blood.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "repository": "https://github.com/tomnagengast/blood-blood-blood.git",
   "engines": {
     "vscode": "^1.105.0"
@@ -32,22 +32,22 @@
           {
             "id": "blood.project",
             "title": "Open a Blood project",
-            "description": "Install [Blood 0.0.28 or newer](https://github.com/anomalyco/blood/releases) on the workspace host. Open a folder with package.blood or workspace.blood, or copy the Tap Tempo sample into a new tempo folder.\n[Open Tap Tempo Sample](command:vscode-blood.sample)\n[Create a Project](command:vscode-blood.new)",
+            "description": "Install [Blood 0.0.28 or newer](https://github.com/anomalyco/blood/releases) on the workspace host. Open a folder with package.blood or workspace.blood, or copy the Tap Tempo sample into a new tempo folder.\n[Open Tap Tempo Sample](command:blood-blood-blood.sample)\n[Create a Project](command:blood-blood-blood.new)",
             "media": {
               "image": "docs/walkthrough/project.png",
               "altText": "The Blood sidebar shows the compiler, diagnostics, project tasks and dependencies."
             },
-            "completionEvents": ["onContext:vscode-blood.hasProjects", "onCommand:vscode-blood.sample", "onCommand:vscode-blood.new"]
+            "completionEvents": ["onContext:blood-blood-blood.hasProjects", "onCommand:blood-blood-blood.sample", "onCommand:blood-blood-blood.new"]
           },
           {
             "id": "blood.definition",
             "title": "Follow a function call",
-            "description": "In the sample, open src/main.blood and hover over bpm to see its signature. Press F12 to jump to its definition in src/tempo.🩸. Run the project to print 120 BPM.\n[Run Project](command:vscode-blood.run)",
+            "description": "In the sample, open src/main.blood and hover over bpm to see its signature. Press F12 to jump to its definition in src/tempo.🩸. Run the project to print 120 BPM.\n[Run Project](command:blood-blood-blood.run)",
             "media": {
               "image": "docs/walkthrough/hover.png",
               "altText": "Hovering over bpm shows the taps and seconds parameters and the return type."
             },
-            "completionEvents": ["onCommand:editor.action.revealDefinition", "onCommand:vscode-blood.run"]
+            "completionEvents": ["onCommand:editor.action.revealDefinition", "onCommand:blood-blood-blood.run"]
           },
           {
             "id": "blood.tests",
@@ -62,17 +62,17 @@
           {
             "id": "blood.debug",
             "title": "Inspect a beat in the debugger",
-            "description": "With lldb-dap or CodeLLDB installed, set a breakpoint on line 6 of src/tempo.🩸. Press F5. Look in Locals for 16 taps over 8 seconds.\n[Debug Project](command:vscode-blood.debug)",
+            "description": "With lldb-dap or CodeLLDB installed, set a breakpoint on line 6 of src/tempo.🩸. Press F5. Look in Locals for 16 taps over 8 seconds.\n[Debug Project](command:blood-blood-blood.debug)",
             "media": {
               "image": "docs/walkthrough/debug.png",
               "altText": "LLDB pauses inside bpm with taps set to 16 and seconds set to 8."
             },
-            "completionEvents": ["onCommand:vscode-blood.debug", "onCommand:workbench.action.debug.start"]
+            "completionEvents": ["onCommand:blood-blood-blood.debug", "onCommand:workbench.action.debug.start"]
           },
           {
             "id": "blood.ai",
             "title": "Choose whether to use Blood tools in chat",
-            "description": "AI tools are off by default. In a trusted workspace you can let an MCP client query the compiler. Your client may share paths, code and diagnostics with its model provider.\n[Manage AI Tools for This Workspace](command:vscode-blood.ai)",
+            "description": "AI tools are off by default. In a trusted workspace you can let an MCP client query the compiler. Your client may share paths, code and diagnostics with its model provider.\n[Manage AI Tools for This Workspace](command:blood-blood-blood.ai)",
             "media": { "markdown": "docs/walkthrough/chat.md" },
             "completionEvents": ["onStepSelected"]
           }
@@ -86,19 +86,19 @@
     "configuration": {
       "title": "Blood Blood Blood",
       "properties": {
-        "vscode-blood.documentStyle": {
+        "blood-blood-blood.documentStyle": {
           "type": "boolean",
           "default": false,
           "scope": "resource",
           "description": "Use 16px document typography, neutral inline code and striped tables in all Markdown previews. Reopen the preview after changing this setting."
         },
-        "vscode-blood.compilerPath": {
+        "blood-blood-blood.compilerPath": {
           "type": "string",
           "scope": "machine",
           "default": "",
           "description": "Absolute path to the Blood executable on the workspace host. Defaults to BLOOD_COMPILER, ~/.blood/bin/blood or blood on PATH."
         },
-        "vscode-blood.compilerFeatures": {
+        "blood-blood-blood.compilerFeatures": {
           "type": "string",
           "enum": [
             "auto",
@@ -108,13 +108,13 @@
           "default": "auto",
           "description": "Start compiler features automatically unless LegacyCodeHQ Blood is enabled. Choose off for grammar and Markdown support only."
         },
-        "vscode-blood.lldbDapPath": {
+        "blood-blood-blood.lldbDapPath": {
           "type": "string",
           "scope": "machine",
           "default": "",
           "description": "Absolute path to lldb-dap on the workspace host. Leave empty for automatic detection."
         },
-        "vscode-blood.affectedTestsOnSave": {
+        "blood-blood-blood.affectedTestsOnSave": {
           "type": "boolean",
           "default": false,
           "scope": "resource",
@@ -125,18 +125,18 @@
     "viewsContainers": {
       "activitybar": [
         {
-          "id": "vscode-blood",
+          "id": "blood-blood-blood",
           "title": "Blood",
           "icon": "icons/blood-activity.svg"
         }
       ]
     },
     "views": {
-      "vscode-blood": [
+      "blood-blood-blood": [
         {
-          "id": "vscode-blood.projects",
+          "id": "blood-blood-blood.projects",
           "name": "Projects",
-          "when": "vscode-blood.hasProjects"
+          "when": "blood-blood-blood.hasProjects"
         }
       ]
     },
@@ -173,154 +173,154 @@
     ],
     "commands": [
       {
-        "command": "vscode-blood.restart",
+        "command": "blood-blood-blood.restart",
         "title": "Restart Language Server",
         "icon": "$(refresh)",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.check",
+        "command": "blood-blood-blood.check",
         "title": "Check Project",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.lint",
+        "command": "blood-blood-blood.lint",
         "title": "Lint Project",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.build",
+        "command": "blood-blood-blood.build",
         "title": "Build Project",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.test",
+        "command": "blood-blood-blood.test",
         "title": "Test Project",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.run",
+        "command": "blood-blood-blood.run",
         "title": "Run Project",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted",
         "icon": "$(play)"
       },
       {
-        "command": "vscode-blood.callers",
+        "command": "blood-blood-blood.callers",
         "title": "Find Direct Callers",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.dependencies",
+        "command": "blood-blood-blood.dependencies",
         "title": "Show Dependency Graph",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.syntax",
+        "command": "blood-blood-blood.syntax",
         "title": "Inspect Syntax at Cursor",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted && editorLangId == blood"
       },
       {
-        "command": "vscode-blood.guide",
+        "command": "blood-blood-blood.guide",
         "title": "Browse Local Guides",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.packages",
+        "command": "blood-blood-blood.packages",
         "title": "Browse Blood Packages",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.toolchains",
+        "command": "blood-blood-blood.toolchains",
         "title": "Pin Project Toolchain",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.updates",
+        "command": "blood-blood-blood.updates",
         "title": "Check for Compiler Updates",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.status",
+        "command": "blood-blood-blood.status",
         "title": "Show Project Status",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.output",
+        "command": "blood-blood-blood.output",
         "title": "Show Output",
         "category": "Blood"
       },
       {
-        "command": "vscode-blood.ai",
+        "command": "blood-blood-blood.ai",
         "title": "Manage AI Tools for This Workspace",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.bench",
+        "command": "blood-blood-blood.bench",
         "title": "Run Benchmarks",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.benchCompare",
+        "command": "blood-blood-blood.benchCompare",
         "title": "Save or Compare Benchmarks…",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.profile",
+        "command": "blood-blood-blood.profile",
         "title": "Profile Project",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.debug",
+        "command": "blood-blood-blood.debug",
         "title": "Debug Project",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted",
         "icon": "$(debug-alt)"
       },
       {
-        "command": "vscode-blood.rewrite",
+        "command": "blood-blood-blood.rewrite",
         "title": "Preview Compiler Rewrite",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.testImpact",
+        "command": "blood-blood-blood.testImpact",
         "title": "Run Tests Reaching Active File",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted && editorLangId == blood"
       },
       {
-        "command": "vscode-blood.new",
+        "command": "blood-blood-blood.new",
         "title": "Create Project…",
         "icon": "$(new-folder)",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.sample",
+        "command": "blood-blood-blood.sample",
         "title": "Open Tap Tempo Sample…",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
       },
       {
-        "command": "vscode-blood.updateExpectation",
+        "command": "blood-blood-blood.updateExpectation",
         "title": "Update Expectation…",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
@@ -329,7 +329,7 @@
     "taskDefinitions": [
       {
         "type": "blood",
-        "when": "processExecutionSupported && isWorkspaceTrusted && config.vscode-blood.compilerFeatures != off",
+        "when": "processExecutionSupported && isWorkspaceTrusted && config.blood-blood-blood.compilerFeatures != off",
         "required": ["verb"],
         "properties": {
           "verb": {
@@ -421,64 +421,64 @@
     "menus": {
       "view/title": [
         {
-          "command": "vscode-blood.new",
-          "when": "view == vscode-blood.projects",
+          "command": "blood-blood-blood.new",
+          "when": "view == blood-blood-blood.projects",
           "group": "navigation@1"
         },
         {
-          "command": "vscode-blood.restart",
-          "when": "view == vscode-blood.projects",
+          "command": "blood-blood-blood.restart",
+          "when": "view == blood-blood-blood.projects",
           "group": "navigation@2"
         },
         {
-          "command": "vscode-blood.ai",
-          "when": "view == vscode-blood.projects"
+          "command": "blood-blood-blood.ai",
+          "when": "view == blood-blood-blood.projects"
         }
       ],
       "editor/title": [
         {
-          "command": "vscode-blood.run",
-          "when": "editorLangId == blood && isWorkspaceTrusted && config.vscode-blood.compilerFeatures != off",
+          "command": "blood-blood-blood.run",
+          "when": "editorLangId == blood && isWorkspaceTrusted && config.blood-blood-blood.compilerFeatures != off",
           "group": "navigation@1"
         },
         {
-          "command": "vscode-blood.debug",
-          "when": "editorLangId == blood && isWorkspaceTrusted && config.vscode-blood.compilerFeatures != off",
+          "command": "blood-blood-blood.debug",
+          "when": "editorLangId == blood && isWorkspaceTrusted && config.blood-blood-blood.compilerFeatures != off",
           "group": "navigation@2"
         }
       ],
       "editor/context": [
         {
-          "command": "vscode-blood.callers",
-          "when": "editorLangId == blood && isWorkspaceTrusted && config.vscode-blood.compilerFeatures != off",
+          "command": "blood-blood-blood.callers",
+          "when": "editorLangId == blood && isWorkspaceTrusted && config.blood-blood-blood.compilerFeatures != off",
           "group": "blood@1"
         },
         {
-          "command": "vscode-blood.syntax",
-          "when": "editorLangId == blood && isWorkspaceTrusted && config.vscode-blood.compilerFeatures != off",
+          "command": "blood-blood-blood.syntax",
+          "when": "editorLangId == blood && isWorkspaceTrusted && config.blood-blood-blood.compilerFeatures != off",
           "group": "blood@2"
         },
         {
-          "command": "vscode-blood.testImpact",
-          "when": "editorLangId == blood && isWorkspaceTrusted && config.vscode-blood.compilerFeatures != off",
+          "command": "blood-blood-blood.testImpact",
+          "when": "editorLangId == blood && isWorkspaceTrusted && config.blood-blood-blood.compilerFeatures != off",
           "group": "blood@3"
         }
       ],
       "commandPalette": [
         {
-          "command": "vscode-blood.updateExpectation",
+          "command": "blood-blood-blood.updateExpectation",
           "when": "false"
         }
       ],
       "testing/message/content": [
         {
-          "command": "vscode-blood.updateExpectation",
+          "command": "blood-blood-blood.updateExpectation",
           "when": "testMessage == blood.expect && !testResultOutdated && isWorkspaceTrusted"
         }
       ],
       "testing/message/context": [
         {
-          "command": "vscode-blood.updateExpectation",
+          "command": "blood-blood-blood.updateExpectation",
           "when": "testMessage == blood.expect && !testResultOutdated && isWorkspaceTrusted"
         }
       ]

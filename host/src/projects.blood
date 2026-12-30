@@ -163,6 +163,6 @@ priv fn watch_projects(s: V) needs { Node } {
     s.keep(w.call("onDidChangeTextDocument", [s.bind("change", [])]))
     s.keep(w.call("onDidSaveTextDocument", [s.bind("save", [])]))
     s.keep(w.call("onDidCloseTextDocument", [s.bind("close", [])]))
-    s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.restart"), s.bind("restart", [])]))
+    s.keep(s.commands().call("registerCommand", [s.s("blood-blood-blood.restart"), s.bind("restart", [])]))
     let _ = restart(s)
 }

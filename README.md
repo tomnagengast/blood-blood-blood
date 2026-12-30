@@ -12,7 +12,7 @@ Open a `.blood` or `.🩸` file. Type `std.text.` to explore the standard librar
 2. Install **Blood Blood Blood** (`tomnagengast.blood-blood-blood`) in VS Code 1.105 or newer. With Remote SSH, install the extension and compiler on the remote host.
 3. Open the folder containing `package.blood` or `workspace.blood`. Trust the folder if you know its contents. The **Blood** sidebar shows the compiler version, diagnostics, tasks and dependencies for each folder.
 
-Version 0.3.1 is an alpha for **Apple Silicon on macOS 15+** and **Linux x64 or ARM64 with glibc 2.34+ and libatomic**. Syntax coloring, snippets and Markdown highlighting work without the compiler, including in Restricted Mode.
+Version 0.3.2 is an alpha for **Apple Silicon on macOS 15+** and **Linux x64 or ARM64 with glibc 2.34+ and libatomic**. Syntax coloring, snippets and Markdown highlighting work without the compiler, including in Restricted Mode.
 
 ## Try Tap Tempo
 
@@ -37,7 +37,7 @@ The compiler's language server checks unsaved changes and supplies hover informa
 
 Save your changes before running compiler commands. Choose **Project Tasks** in the Blood sidebar or **Tasks: Run Task** to check, lint, build, run, test, benchmark or profile a project. Click a lint finding in Problems to jump to its source.
 
-The **Testing** view groups tests by file. Run a single test, a file or the project. Enable continuous runs to rerun the selection on save. Turn on `vscode-blood.affectedTestsOnSave` to narrow each run to tests that reach the saved files. Saving a manifest reruns the whole selection. For a one-time run, use **Blood: Run Tests Reaching Active File**.
+The **Testing** view groups tests by file. Run a single test, a file or the project. Enable continuous runs to rerun the selection on save. Turn on `blood-blood-blood.affectedTestsOnSave` to narrow each run to tests that reach the saved files. Saving a manifest reruns the whole selection. For a one-time run, use **Blood: Run Tests Reaching Active File**.
 
 Use the test profile picker to run a seed or range (`0:128`), fuzz tape tests for a fixed budget (`5s`), replay a failure token or trace a test. Test Results shows original and reduced inputs, the full replay token and fuzz coverage when available. Open a failed assertion to compare expected and actual values. **Update Expectation…** confirms the saved `std.test.expect` target before writing and reruns the test.
 
@@ -68,15 +68,15 @@ AI access starts off. The local server runs fixed compiler queries. Your chat cl
 
 Label a fenced code block `blood` or `🩸` and run **Markdown: Open Preview**. Blood's [syntax lexer](https://github.com/anomalyco/blood/tree/v0.0.28/pkg/syntax) highlights the block with the preview's token colors. Other languages keep their existing highlighters.
 
-Enable `vscode-blood.documentStyle` and reopen the preview for 16px body text, 1.5 line spacing, 85% code in SF Mono with system fallbacks, neutral inline code and striped tables. This optional style applies to all Markdown previews in its scope.
+Enable `blood-blood-blood.documentStyle` and reopen the preview for 16px body text, 1.5 line spacing, 85% code in SF Mono with system fallbacks, neutral inline code and striped tables. This optional style applies to all Markdown previews in its scope.
 
 ![Three passing tests in tempo.🩸 beside the highlighted Markdown preview of the sample README](docs/tempo.png)
 
 ## Troubleshooting
 
 - **Blood: Show Project Status** reports the compiler, workspace host, language server, index and AI status. Use **Blood: Show Output** for details.
-- Set `vscode-blood.compilerPath` to an absolute path on the workspace host. Otherwise the extension tries `BLOOD_COMPILER`, `~/.blood/bin/blood` and then PATH. Run **Blood: Restart Language Server** after upgrading.
-- `vscode-blood.compilerFeatures` defaults to `auto`, which leaves compiler features to LegacyCodeHQ Blood when it is enabled. Disable that extension and reload to switch, or choose `on` to run this integration explicitly. Choose `off` for grammar, snippets and Markdown alone.
-- If the debugger is missing, point `vscode-blood.lldbDapPath` to its executable on the workspace host. On Linux, use LLDB 23 for local variables and watches. LLDB 19 can stop at breakpoints but may leave Locals empty.
+- Set `blood-blood-blood.compilerPath` to an absolute path on the workspace host. Otherwise the extension tries `BLOOD_COMPILER`, `~/.blood/bin/blood` and then PATH. Run **Blood: Restart Language Server** after upgrading.
+- `blood-blood-blood.compilerFeatures` defaults to `auto`, which leaves compiler features to LegacyCodeHQ Blood when it is enabled. Disable that extension and reload to switch, or choose `on` to run this integration explicitly. Choose `off` for grammar, snippets and Markdown alone.
+- If the debugger is missing, point `blood-blood-blood.lldbDapPath` to its executable on the workspace host. On Linux, use LLDB 23 for local variables and watches. LLDB 19 can stop at breakpoints but may leave Locals empty.
 
 See the [release notes](CHANGELOG.md) and [build instructions](CONTRIBUTING.md). Report problems with the platform, Blood version and a minimal example in [GitHub Issues](https://github.com/tomnagengast/blood-blood-blood/issues).
