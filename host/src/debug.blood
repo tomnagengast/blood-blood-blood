@@ -46,6 +46,7 @@ priv fn debug_exec(s: V, job: V, exe: V, args: V, callback: str) needs { Node } 
     let options = s.obj().with("cwd", job.get("project").get("cwd")).with("windowsHide", s.b(true))
     if callback == "debug.probed" { options.set("timeout", s.n(5000)) }
     let child = s.builtin("child_process").call("execFile", [exe, args, options, s.bind(callback, [job])])
+    let _ = child.get("stdin").call("end", [])
     job.set("child", child)
 }
 
@@ -63,7 +64,7 @@ priv fn debug_ready(s: V, config: V, token: V, p: V) -> V needs { Node } {
     } else {
         let adapter = if custom != "" { s.s(custom) } else { s.s("lldb-dap") }
         job.set("adapter", adapter)
-        debug_exec(s, job, adapter, s.strings(["--version"]), "debug.probed")
+        debug_exec(s, job, adapter, s.strings(["--help"]), "debug.probed")
     }
     job.get("promise")
 }
@@ -74,7 +75,7 @@ priv fn debug_probed(s: V, job: V, error: V, stdout: V) -> V needs { Node } {
     if !adapter.exists() {
         if error.exists() || stdout.text().trim() == "" {
             job.set("adapter", s.s("lldb-dap"))
-            debug_exec(s, job, job.get("adapter"), s.strings(["--version"]), "debug.probed")
+            debug_exec(s, job, job.get("adapter"), s.strings(["--help"]), "debug.probed")
             return s.none()
         }
         adapter = s.s(stdout.text().trim())
@@ -91,6 +92,14 @@ priv fn debug_probed(s: V, job: V, error: V, stdout: V) -> V needs { Node } {
     } else {
         config.set("type", s.s("blood"))
         config.set("__bloodAdapter", adapter)
+        if s.global().get("process").get("platform").text() == "linux" && !config.get("disableASLR").exists() {
+            // Linux containers may prohibit LLDB's default request to disable randomization.
+            // LLDB 19 also reads the target setting when it creates the launch flags.
+            config.set("disableASLR", s.b(false))
+            let init = s.strings(["settings set target.disable-aslr false"])
+            if config.get("initCommands").is_list() { init = init.call("concat", [config.get("initCommands")]) }
+            config.set("initCommands", init)
+        }
     }
     debug_build(s, job, config)
 }
