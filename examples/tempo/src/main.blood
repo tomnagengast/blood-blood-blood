@@ -1,0 +1,6 @@
+namespace tempo
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let rate = bpm(16, 8)
+    std.sys.Stdio.write_out("$rate BPM\n")?
+}

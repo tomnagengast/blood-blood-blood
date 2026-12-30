@@ -1,0 +1,19 @@
+namespace tempo
+
+/// Scale a tap count to one minute.
+pub fn bpm(taps: i64, seconds: i64) -> i64 {
+    if seconds <= 0 { return 0 }
+    taps * 60 / seconds
+}
+
+test "steady beat" {
+    assert bpm(16, 8) == 120
+}
+
+test "fractional rate" {
+    assert bpm(9, 8) == 67
+}
+
+test "empty interval" {
+    assert bpm(4, 0) == 0
+}
