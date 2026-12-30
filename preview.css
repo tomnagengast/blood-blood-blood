@@ -1,0 +1,63 @@
+@scope (body:has([data-blood-document])) {
+  body {
+    font-size: 16px;
+    line-height: 1.5;
+    --muted-text: var(--vscode-descriptionForeground, #908caa);
+    --rule: color-mix(in oklab, var(--vscode-editor-foreground) 18%, transparent);
+    font-weight: 400;
+  }
+
+  body h1 { margin-top: 24px; }
+  body h6 { color: var(--muted-text); }
+  body :is(b, strong) { font-weight: 600; }
+  .markdown-body > :first-child, blockquote > :first-child { margin-top: 0; }
+  .markdown-body > :has(+ [data-blood-document]), blockquote > :last-child { margin-bottom: 0; }
+
+  body code, body pre {
+    font-family: "SF Mono", SFMono-Regular, ui-monospace, Menlo, monospace;
+    font-size: 85%;
+  }
+
+  body :not(pre) > code {
+    color: inherit;
+    background: color-mix(in oklab, var(--muted-text) 12%, transparent);
+    padding: 0.2em 0.4em;
+    border-radius: 6px;
+    white-space: break-spaces;
+    line-height: inherit;
+  }
+
+  body :is(h1, h2, h3, h4, h5, h6) code {
+    font-size: inherit;
+    padding: 0 0.2em;
+  }
+
+  body pre, body pre code {
+    font-weight: 400;
+    line-height: 1.45;
+  }
+
+  body pre code { font-size: 100%; }
+  body pre, body pre:not(.hljs), body pre.hljs code > div { border-radius: 6px; }
+
+  body :is(blockquote, ul, ol, table, pre) { margin: 0 0 16px; }
+  body :is(ul, ol) { padding-left: 2em; }
+  body :is(ul, ol) :is(ul, ol) { margin-bottom: 0; }
+  body li + li { margin-top: 0.25em; }
+
+  body blockquote {
+    background: transparent;
+    border-left: 0.25em solid var(--rule);
+    border-radius: 0;
+    color: var(--muted-text);
+    padding: 0 1em;
+  }
+
+  body table { font-variant-numeric: tabular-nums; }
+  body table :is(th, td):not(.frontmatter *) {
+    border: 1px solid var(--rule);
+    padding: 6px 13px;
+  }
+  body th { font-weight: 600; }
+  body tbody tr:nth-child(even) { background: var(--vscode-textCodeBlock-background); }
+}

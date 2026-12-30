@@ -1,0 +1,31 @@
+namespace preview
+
+priv fn style(tone: syntax.Tone) -> u8 {
+    match tone {
+        .Keyword => 1,
+        .StringLit => 2,
+        .Comment => 3,
+        .Number => 4,
+        .Type => 5,
+        .Function => 6,
+        .Constant => 7,
+        _ => 0,
+    }
+}
+
+@export("highlight")
+pub fn highlight(source: [u8], mut colors: [u8]) {
+    let text = try { std.text.from_utf8_slice(source)? } catch { std.Malformed { .. } => return }
+    let lexer = syntax.start("blood")
+    let offset = 0u64
+    let spans = Vec<syntax.Span>.new()
+    for line in text.split("\n") {
+        syntax.lex_line(mut lexer, line, mut spans)
+        for span in spans {
+            for i in span.start..span.end {
+                colors[offset + i] = style(span.tone)
+            }
+        }
+        offset = offset + line.len() + 1
+    }
+}

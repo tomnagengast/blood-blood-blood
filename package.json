@@ -1,0 +1,44 @@
+{
+  "name": "vscode-blood",
+  "publisher": "tomnagengast",
+  "displayName": "Blood for Markdown",
+  "description": "Highlight Blood code fences in VS Code's Markdown preview with Blood's own lexer.",
+  "version": "0.1.0",
+  "repository": "https://github.com/tomnagengast/vscode-blood.git",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./src/extension.cjs",
+  "activationEvents": [
+    "onLanguage:markdown"
+  ],
+  "contributes": {
+    "markdown.markdownItPlugins": true,
+    "markdown.previewStyles": [
+      "./preview.css"
+    ],
+    "configuration": {
+      "title": "Blood for Markdown",
+      "properties": {
+        "vscode-blood.documentStyle": {
+          "type": "boolean",
+          "default": false,
+          "scope": "resource",
+          "description": "Use 16px document typography, neutral inline code and striped tables in all Markdown previews. Reopen the preview after changing this setting."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "sh build.sh",
+    "test": "node --test test/*.test.cjs",
+    "package": "npm run build && npm test && vsce package --no-dependencies --skip-license"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^4.1.1",
+    "markdown-it": "^15.3.0"
+  }
+}

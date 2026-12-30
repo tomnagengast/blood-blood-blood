@@ -1,0 +1,7 @@
+Package {
+    name: "preview"
+    entry: "preview.highlight"
+    deps: [Dep { name: "syntax", source: .Path { path: ".build/blood/pkg/syntax" }, caps: [] }]
+    caps: []
+    ffi: Ffi { symbols: ["highlight"] }
+}
