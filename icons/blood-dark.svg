@@ -1,0 +1,5 @@
+<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'>
+  <path fill='#ff687c' transform='translate(128 6) scale(.95)' d='M-3 3Q0 -3 3 3C19 32 54 65 54 95A54 54 0 0 1 -54 95C-54 65 -19 32 -3 3Z'/>
+  <path fill='#ff687c' d='M50 106Q53 101 56 107C71 145 118 150 118 193C118 226 96 246 66 246S14 224 14 193C14 165 32 134 50 106Z'/>
+  <path fill='#ff687c' transform='translate(256) scale(-1 1)' d='M50 106Q53 101 56 107C71 145 118 150 118 193C118 226 96 246 66 246S14 224 14 193C14 165 32 134 50 106Z'/>
+</svg>

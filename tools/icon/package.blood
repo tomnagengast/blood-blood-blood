@@ -1,0 +1,9 @@
+Package {
+    name: "blood_icon"
+    entry: "blood_icon.main"
+    deps: [
+        Dep { name: "svg", source: .Blood, caps: [] },
+        Dep { name: "image", source: .Blood, caps: [] },
+    ]
+    caps: [.Fs]
+}
