@@ -1,8 +1,8 @@
 {
-  "name": "vscode-blood",
+  "name": "blood-blood-blood",
   "publisher": "tomnagengast",
-  "displayName": "Blood",
-  "description": "Edit Blood with the official grammar, compiler language server and native Markdown highlighting.",
+  "displayName": "Blood Blood Blood",
+  "description": "Blood language support for VS Code, written in Blood, for those who love Blood.",
   "version": "0.2.0",
   "repository": "https://github.com/tomnagengast/vscode-blood.git",
   "engines": {
@@ -24,7 +24,7 @@
       "./preview.css"
     ],
     "configuration": {
-      "title": "Blood",
+      "title": "Blood Blood Blood",
       "properties": {
         "vscode-blood.documentStyle": {
           "type": "boolean",

@@ -1,4 +1,8 @@
-# Blood for VS Code
+# Blood Blood Blood
+
+Blood language support for VS Code, written in Blood, for those who love Blood.
+
+The Markdown highlighter runs Blood compiled to WebAssembly. A JavaScript adapter connects VS Code to the Blood compiler and its language server.
 
 Open a folder containing a Blood project and edit a `.blood` file. The extension uses Blood’s official TextMate grammar and editing rules for syntax highlighting, indentation, comments and bracket pairs.
 
