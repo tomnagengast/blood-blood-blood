@@ -55,7 +55,7 @@ priv fn execute(s: V, verb: str, p: V) -> V needs { Node } {
         "guide" => query_cli(s, p, "topics", s.strings(["guide", "list"])),
         "toolchains" => query_cli(s, p, "toolchains", s.strings(["toolchain", "list"])),
         "status" => status(s, p),
-        "lint" => task(s, p, verb, s.strings(["lint", "--no-color"])),
+        "lint" => task(s, p, verb, s.strings(["lint", "--format=compact", "--no-color"])),
         _ => task(s, p, verb, s.strings([verb.clone()])),
     }
 }

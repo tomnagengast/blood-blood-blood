@@ -50,7 +50,7 @@ priv fn index_files(s: V, ch: V, files: V, first: bool) -> V needs { Node } {
 
 priv fn changed_file(s: V, p: V, uri: V) -> V needs { Node } {
     if p.get("disposed").flag() { return s.none() }
-    let path = uri.get("path").text()
+    let path = "/${s.workspace().call("asRelativePath", [uri, s.b(false)]).text()}"
     for part in ["/.git/", "/.build/", "/.blood/", "/node_modules/", "/target/", "/dist/"] {
         if path.contains(part) { return s.none() }
     }
