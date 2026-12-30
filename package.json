@@ -206,6 +206,12 @@
         "title": "Run Tests Reaching Active File",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted && editorLangId == blood"
+      },
+      {
+        "command": "vscode-blood.new",
+        "title": "Create Project…",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
       }
     ],
     "problemMatchers": [

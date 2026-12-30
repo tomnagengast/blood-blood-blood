@@ -79,6 +79,7 @@ priv fn change(mut e: Editor, method: str, params: std.json.Cursor) needs { std.
 }
 
 priv fn query(mut e: Editor, method: str, params: str) -> str needs { std.sys.Process } fails { std.json.Bad } {
+    if method == "blood/ready" { return "true" }
     if method == "initialize" { return r#"{"parser":"blood","incremental":true}"# }
     if method == "blood/dependencies" { return diagram(e.compiler, std.json.Cursor.new(params).bool_or("light", false)?) }
     if method == "textDocument/selectionRange" || method == "textDocument/foldingRange" || method == "blood/syntax" {

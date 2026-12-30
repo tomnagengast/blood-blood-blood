@@ -1,0 +1,80 @@
+namespace addon
+
+priv fn create_project(s: V) -> V needs { Node } {
+    if !enabled(s) { return s.error("Enable compiler features in a trusted window first.") }
+    let options = s.obj().with("canSelectFiles", s.b(false)).with("canSelectFolders", s.b(true))
+        .with("canSelectMany", s.b(false)).with("openLabel", s.s("Select Parent Folder"))
+    s.window().call("showOpenDialog", [options]).call("then", [s.bind("new.parent", [])])
+}
+
+priv fn new_project_dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
+    if !enabled(s) {
+        if action == "new.version" || action == "new.created" { return a[0].call("resolve", [s.none()]) }
+        return s.none()
+    }
+    match action {
+        "new.parent" => {
+            let parent = a[0].at(0)
+            if !parent.exists() { return s.none() }
+            if parent.get("scheme").text() != "file" { return s.error("Select a folder on the workspace host.") }
+            let options = s.obj().with("title", s.s("New Blood project")).with("prompt", s.s("Name the new project folder"))
+                .with("placeHolder", s.s("hello_blood")).with("validateInput", s.bind("new.validate", [parent]))
+            s.window().call("showInputBox", [options]).call("then", [s.bind("new.name", [parent])])
+        },
+        "new.validate" => {
+            let name = a[1].text()
+            let pattern = s.global().get("RegExp").make([s.s("^[a-z][a-z0-9_-]*$$")])
+            if !pattern.call("test", [a[1]]).flag() {
+                return s.s("Start with a lowercase letter and use lowercase letters, numbers, hyphens or underscores.")
+            }
+            let path = s.builtin("path").call("join", [a[0].get("fsPath"), a[1]])
+            if s.builtin("fs").call("existsSync", [path]).flag() { return s.s("$name already exists.") }
+            s.none()
+        },
+        "new.name" => {
+            if !a[1].exists() { return s.none() }
+            let opts = s.obj().with("title", s.s("Create and open ${a[1].text()} in a new window"))
+            s.window().call("showQuickPick", [s.strings(["Application", "Library", "Workspace"]), opts])
+                .call("then", [s.bind("new.kind", [a[0], a[1]])])
+        },
+        "new.kind" => {
+            if !a[2].exists() { return s.none() }
+            let target = s.code().get("Uri").call("joinPath", [a[0], a[1]])
+            let job = s.promise().with("target", target).with("compiler", compiler_path(s))
+            let args = s.list([s.s("new"), a[1], s.s("--json")])
+            if a[2].text() == "Workspace" {
+                args.push(s.s("--workspace"))
+            } else {
+                args.push(s.s("--name"))
+                args.push(s.s(a[1].text().replace("-", "_")))
+                if a[2].text() == "Library" { args.push(s.s("--lib")) }
+            }
+            let opts = s.obj().with("cwd", a[0].get("fsPath")).with("timeout", s.n(20000))
+            let _ = s.builtin("child_process").call("execFile", [
+                job.get("compiler"), s.strings(["--version"]), opts, s.bind("new.version", [job, args, opts]),
+            ])
+            job.get("promise")
+        },
+        "new.version" => {
+            let job = a[0]
+            if a[3].exists() || !bloodcode.supported(bloodcode.version(a[4].text())) {
+                return job.call("resolve", [s.error("Install Blood 0.0.28 or newer to create a project.")])
+            }
+            if s.builtin("fs").call("existsSync", [job.get("target").get("fsPath")]).flag() {
+                return job.call("resolve", [s.error("The new project folder already exists.")])
+            }
+            s.builtin("child_process").call("execFile", [job.get("compiler"), a[1], a[2], s.bind("new.created", [job])])
+        },
+        "new.created" => {
+            let result = s.parse(a[2].text())
+            if a[1].exists() || !result.get("ok").flag() {
+                let message = result.get("message").text()
+                if message == "" { message = a[1].get("message").text() }
+                return a[0].call("resolve", [s.error("Could not create the project. $message")])
+            }
+            let open = s.commands().call("executeCommand", [s.s("vscode.openFolder"), a[0].get("target"), s.b(true)])
+            a[0].call("resolve", [open])
+        },
+        _ => s.none(),
+    }
+}

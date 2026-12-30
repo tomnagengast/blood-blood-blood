@@ -1,0 +1,45 @@
+namespace addon
+
+priv fn project_status(s: V, p: V) needs { Node } {
+    let folder = p.get("folder")
+    let pattern = s.code().get("RelativePattern").make([folder, s.s("**/*.{blood,🩸}")])
+    let selector = s.obj().with("language", s.s("blood")).with("pattern", pattern)
+    let id = folder.get("index").number()
+    let item = s.code().get("languages").call("createLanguageStatusItem", [s.s("blood.$id"), selector])
+    item.set("name", s.s("Blood"))
+    item.set("busy", s.b(true))
+    item.set("text", s.s("Detecting Blood"))
+    item.set("command", s.obj().with("command", s.s("vscode-blood.status")).with("title", s.s("Show Project Status")))
+    p.set("status", item)
+    p.set("pattern", pattern)
+}
+
+priv fn update_status(s: V, p: V) needs { Node } {
+    if p.get("disposed").flag() { return }
+    let item = p.get("status")
+    let version = p.get("version").text()
+    let worker = p.get("worker")
+    let server = p.get("server")
+    let levels = s.code().get("LanguageStatusSeverity")
+    if p.get("problem").exists() {
+        item.set("text", s.s("Blood unavailable"))
+        item.set("detail", p.get("problem"))
+        item.set("severity", levels.get("Warning"))
+        item.set("command", s.obj().with("command", s.s("workbench.action.openSettings"))
+            .with("title", s.s("Set Compiler Path")).with("arguments", s.strings(["vscode-blood.compilerPath"])))
+    } else {
+        item.set("text", s.s("Blood $version"))
+        if worker.get("closed").flag() || server.get("closed").flag() {
+            item.set("severity", levels.get("Warning"))
+            item.set("detail", s.s("An editor service stopped. See Blood Output for details."))
+            item.set("command", s.obj().with("command", s.s("vscode-blood.restart")).with("title", s.s("Restart Blood")))
+        } else if !worker.get("indexed").flag() || !server.get("live").flag() {
+            item.set("detail", s.s("Indexing the workspace"))
+            return
+        } else {
+            item.set("detail", s.s("Language server and Tree-sitter ready"))
+            item.set("severity", levels.get("Information"))
+        }
+    }
+    item.set("busy", s.b(false))
+}

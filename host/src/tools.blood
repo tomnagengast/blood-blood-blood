@@ -1,6 +1,7 @@
 namespace addon
 
 priv fn register_tools(s: V) needs { Node } {
+    s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.new"), s.bind("new", [])]))
     for verb in ["check", "lint", "build", "run", "bench", "profile", "callers", "dependencies",
         "syntax", "packages", "guide", "toolchains", "status", "rewrite", "debug", "testImpact"] {
         s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.$verb"), s.bind("tool", [s.s(verb)])]))

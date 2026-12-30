@@ -37,6 +37,7 @@ priv fn activate(s: V, context: V) -> V needs { Node } {
 }
 
 priv fn dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
+    if action.starts_with("new.") { return new_project_dispatch(s, action, a) }
     if action.starts_with("test.") { return test_dispatch(s, action, a) }
     if action.starts_with("rewrite.") { return rewrite_dispatch(s, action, a) }
     if action.starts_with("debug.") { return debug_dispatch(s, action, a) }
@@ -66,6 +67,15 @@ priv fn dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
         "response" => response(s, a[0], a[1]),
         "workspaceSymbols" => workspace_symbols(s, a[0], a[1]),
         "flattenSymbols" => a[0].call("flat", []).call("filter", [s.global().get("Boolean")]),
+        "new" => create_project(s),
+        "indexed" => {
+            let ch = a[0]
+            if !ch.get("closed").flag() && a[1].flag() {
+                ch.set("indexed", s.b(true))
+                update_status(s, ch.get("project"))
+            }
+            s.none()
+        },
         "tool" => tool(s, a[0]),
         "pickedFolder" => picked_folder(s, a[0], a[1]),
         "execute" => execute(s, a[0].text(), a[1]),

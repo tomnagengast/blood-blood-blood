@@ -19,6 +19,7 @@ priv fn initialized(s: V, ch: V, result: V) -> V needs { Node } {
     if !result.exists() { return quit_channel(s, ch, "Initialization failed") }
     notify(ch, "initialized", s.obj())
     ch.set("live", s.b(true))
+    update_status(s, p)
     let docs = p.get("opened").values()
     for i in 0..docs.count() { sync_channel(ch, "open", docs.at(i)) }
     if ch.get("lines").flag() { return enumerate(s, ch) }

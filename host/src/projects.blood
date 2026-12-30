@@ -42,6 +42,7 @@ priv fn start_folder(s: V, folder: V) -> V needs { Node } {
     let cwd = uri.get("fsPath")
     let p = s.obj().with("folder", folder).with("cwd", cwd).with("compiler", compiler_path(s))
         .with("opened", s.map()).with("ready", s.promise()).with("manifest", s.b(manifest(s, cwd)))
+    project_status(s, p)
     let _ = s.get("projects").call("set", [uri.uri_key(), p])
     let options = s.obj().with("cwd", cwd).with("timeout", s.n(10000)).with("windowsHide", s.b(true))
     p.set("probe", s.builtin("child_process").call("execFile", [
@@ -60,6 +61,7 @@ priv fn compiler_ready(s: V, p: V, error: V, output: V) -> V needs { Node } {
         let message = "$reason Install Blood 0.0.28 or newer on this workspace host."
         s.log(message)
         p.set("problem", s.s(message))
+        update_status(s, p)
         let _ = p.get("ready").call("resolve", [s.none()])
         return s.window().call("showWarningMessage", [s.s(message), s.s("Set Compiler Path")])
             .call("then", [s.bind("chooseCompiler", [])])
@@ -67,6 +69,7 @@ priv fn compiler_ready(s: V, p: V, error: V, output: V) -> V needs { Node } {
     p.set("version", s.s(version))
     s.log("Using Blood $version at $path")
     start_services(s, p)
+    update_status(s, p)
     p.get("ready").call("resolve", [p])
 }
 
@@ -79,6 +82,7 @@ priv fn stop(s: V) -> V needs { Node } {
         let _ = p.get("ready").call("resolve", [s.none()])
         let _ = p.get("probe").call("kill", [])
         close_services(s, p)
+        let _ = p.get("status").call("dispose", [])
     }
     let _ = s.get("projects").call("clear", [])
     let _ = s.get("diagnostics").call("clear", [])

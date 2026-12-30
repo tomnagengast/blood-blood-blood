@@ -66,6 +66,7 @@ priv fn quit_channel(s: V, ch: V, message: str) -> V needs { Node } {
     if !ch.get("project").get("disposed").flag() {
         let name = if ch.get("lines").flag() { "editor service" } else { "language server" }
         s.log("Blood $name stopped. $message")
+        update_status(s, ch.get("project"))
     }
     s.none()
 }

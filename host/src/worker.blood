@@ -14,8 +14,7 @@ priv fn start_worker(s: V, p: V) needs { Node } {
     let ch = connect(s, p, companion(s), args, true)
     p.set("worker", ch)
     let _ = rpc(s, ch, "initialize", s.obj(), s.none()).call("then", [s.bind("initialized", [ch])])
-    let pattern = s.code().get("RelativePattern").make([p.get("folder"), s.s("**/*.{blood,🩸}")])
-    p.set("pattern", pattern)
+    let pattern = p.get("pattern")
     let watcher = s.workspace().call("createFileSystemWatcher", [pattern])
     p.set("watcher", watcher)
     let listener = s.bind("fileChanged", [p])
@@ -43,6 +42,7 @@ priv fn index_files(s: V, ch: V, files: V, first: bool) -> V needs { Node } {
     if first {
         let count = data.count()
         s.log("Tree-sitter ready. Indexing $count Blood files and the compiler symbol map.")
+        let _ = rpc(s, ch, "blood/ready", s.obj(), s.none()).call("then", [s.bind("indexed", [ch])])
         let _ = ch.get("ready").call("resolve", [ch])
     }
     s.none()
