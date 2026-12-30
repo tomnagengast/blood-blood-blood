@@ -101,7 +101,16 @@ priv fn provide_feature(s: V, a: [V]) -> V needs { Node } {
         "inlayHint" => { params.set("range", range_json(a[2])) },
         "codeAction" => {
             params.set("range", range_json(a[2]))
-            params.set("context", s.obj().with("diagnostics", a[3].get("diagnostics")))
+            let issues = a[3].get("diagnostics")
+            let diagnostics = s.list([])
+            for i in 0..issues.count() {
+                let issue = issues.at(i)
+                if issue.get("source").text() != "Blood" { continue }
+                diagnostics.push(s.obj().with("range", range_json(issue.get("range")))
+                    .with("message", issue.get("message")).with("code", issue.get("code")))
+            }
+            if diagnostics.count() == 0 { return s.none() }
+            params.set("context", s.obj().with("diagnostics", diagnostics))
             token = a[4]
         },
         _ => { params.set("position", position_json(a[2])) },

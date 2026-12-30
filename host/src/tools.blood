@@ -1,0 +1,160 @@
+namespace addon
+
+priv fn register_tools(s: V) needs { Node } {
+    for verb in ["check", "lint", "build", "run", "bench", "profile", "callers", "dependencies",
+        "syntax", "packages", "guide", "toolchains", "status", "rewrite", "debug", "testImpact"] {
+        s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.$verb"), s.bind("tool", [s.s(verb)])]))
+    }
+    s.set("reports", s.map())
+    s.set("reportsChanged", s.code().get("EventEmitter").make([]))
+    s.keep(s.get("reportsChanged"))
+    let provider = s.obj().with("onDidChange", s.get("reportsChanged").get("event")).with("provideTextDocumentContent", s.bind("report", []))
+    s.keep(s.workspace().call("registerTextDocumentContentProvider", [s.s("blood-report"), provider]))
+    s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.output"), s.bind("output", [])]))
+}
+
+priv fn tool(s: V, verb: V) -> V needs { Node } {
+    if !enabled(s) { return s.window().call("showInformationMessage", [s.s("Blood compiler features are disabled in this workspace.")]) }
+    let doc = s.window().get("activeTextEditor").get("document")
+    let folders = s.workspace().get("workspaceFolders")
+    if !folders.exists() || folders.count() == 0 { return s.error("Open a local or remote workspace folder first.") }
+    let folder = s.none()
+    if doc.exists() { folder = s.workspace().call("getWorkspaceFolder", [doc.get("uri")]) }
+    if !folder.exists() && folders.count() == 1 { folder = folders.at(0) }
+    if !folder.exists() {
+        return s.window().call("showWorkspaceFolderPick", []).call("then", [s.bind("pickedFolder", [verb])])
+    }
+    picked_folder(s, verb, folder)
+}
+
+priv fn picked_folder(s: V, verb: V, folder: V) -> V needs { Node } {
+    if !folder.exists() || !enabled(s) { return s.none() }
+    let p = start_folder(s, folder)
+    if !p.exists() { return s.error("This command needs a folder on the workspace host.") }
+    p.get("ready").get("promise").call("then", [s.bind("execute", [verb])])
+}
+
+priv fn execute(s: V, verb: str, p: V) -> V needs { Node } {
+    if !p.exists() || p.get("disposed").flag() { return s.none() }
+    let editor = s.window().get("activeTextEditor")
+    let doc = editor.get("document")
+    match verb {
+        "rewrite" => rewrite_start(s, p),
+        "testImpact" => test_impact(s, p, doc),
+        "debug" => debug_start(s, p),
+        "callers" => direct_callers(s, p, editor),
+        "syntax" => {
+            if doc.get("languageId").text() != "blood" { return s.none() }
+            let item = s.obj().with("uri", doc.get("uri").uri_key())
+            let params = s.obj().with("textDocument", item).with("position", position_json(editor.get("selection").get("active")))
+            rpc(s, p.get("worker"), "blood/syntax", params, s.none()).call("then", [s.bind("syntaxTree", [doc])])
+        },
+        "dependencies" => rpc(s, p.get("worker"), "blood/dependencies", s.obj(), s.none())
+            .call("then", [s.bind("diagram", [p])]),
+        "packages" => query_cli(s, p, "packages", s.strings(["pkg", "search"])),
+        "guide" => query_cli(s, p, "topics", s.strings(["guide", "list"])),
+        "toolchains" => query_cli(s, p, "toolchains", s.strings(["toolchain", "list"])),
+        "status" => status(s, p),
+        "lint" => task(s, p, verb, s.strings(["lint", "--no-color"])),
+        _ => task(s, p, verb, s.strings([verb.clone()])),
+    }
+}
+
+priv fn task(s: V, p: V, verb: str, args: V) -> V needs { Node } {
+    if p.get("disposed").flag() || !enabled(s) { return s.none() }
+    let options = s.obj().with("cwd", p.get("cwd"))
+    let proc = s.code().get("ProcessExecution").make([p.get("compiler"), args, options])
+    let definition = s.obj().with("type", s.s("blood")).with("verb", s.s(verb))
+    let matchers = if verb == "lint" { s.strings(["$$blood-lint"]) } else { s.list([]) }
+    let item = s.code().get("Task").make([definition, p.get("folder"), s.s(verb), s.s("Blood"), proc, matchers])
+    if verb == "build" || verb == "check" { item.set("group", s.code().get("TaskGroup").get("Build")) }
+    s.code().get("tasks").call("executeTask", [item])
+}
+
+priv fn query_cli(s: V, p: V, action: str, args: V) -> V needs { Node } {
+    if p.get("disposed").flag() { return s.none() }
+    args.push(s.s("--json"))
+    let job = s.promise().with("args", args)
+    let options = s.obj().with("cwd", p.get("cwd")).with("maxBuffer", s.n(32 * 1024 * 1024))
+        .with("windowsHide", s.b(true)).with("timeout", s.n(20000))
+    let reply = s.bind("cli", [p, s.s(action), job])
+    let _ = s.builtin("child_process").call("execFile", [p.get("compiler"), args, options, reply])
+    job.get("promise")
+}
+
+priv fn cli_result(s: V, a: [V]) -> V needs { Node } {
+    let p = a[0]
+    if p.get("disposed").flag() { return s.none() }
+    let report = s.parse(a[4].text())
+    if !report.exists() || report.get("ok").same(s.b(false)) {
+        for text in [report.get("message"), report.get("error"), a[5], a[3].get("message")] {
+            if text.text().trim() != "" { return s.error(text.text().trim()) }
+        }
+        return s.error("The compiler returned no report.")
+    }
+    match a[1].text() {
+        "callers" => show_callers(s, p, report),
+        "guide" => report_document(s, p, report.get("topic").text(), report.get("text")),
+        "toolchains" => toolchains(s, p, report.get("output").text()),
+        "pin" => restart(s),
+        "previewPackage" => package_preview(s, p, report, a[2].get("args")),
+        _ => pick_catalog(s, p, a[1].text(), report),
+    }
+}
+
+priv fn direct_callers(s: V, p: V, editor: V) -> V needs { Node } {
+    let doc = editor.get("document")
+    if doc.get("languageId").text() == "blood" {
+        let pattern = s.global().get("RegExp").make([s.s("[A-Za-z_]\\w*(?:\\.\\w+)*")])
+        let range = doc.call("getWordRangeAtPosition", [editor.get("selection").get("active"), pattern])
+        if range.exists() { return callers_named(s, p, doc.call("getText", [range])) }
+    }
+    let opts = s.obj().with("prompt", s.s("Blood symbol")).with("placeHolder", s.s("sample.square"))
+    s.window().call("showInputBox", [opts]).call("then", [s.bind("callersNamed", [p])])
+}
+
+priv fn callers_named(s: V, p: V, value: V) -> V needs { Node } {
+    if !value.exists() { return s.none() }
+    let pattern = s.global().get("RegExp").make([s.s("^[A-Za-z_]\\w*(?:\\.\\w+)*$$")])
+    if !pattern.call("test", [value]).flag() { return s.error("Enter a symbol such as sample.square.") }
+    query_cli(s, p, "callers", s.list([s.s("show"), s.s("--callers"), value, s.s("--frozen")]))
+}
+
+priv fn show_callers(s: V, p: V, report: V) -> V needs { Node } {
+    let target = report.get("target").text()
+    let rows = report.get("callers")
+    if rows.count() == 0 { return s.window().call("showInformationMessage", [s.s("No direct callers of $target")]) }
+    let picks = s.list([])
+    for i in 0..rows.count() {
+        let row = rows.at(i)
+        let file = row.get("file").text()
+        let line = row.get("line").number()
+        if line == 0 { continue }
+        let uri = s.code().get("Uri").call("joinPath", [p.get("folder").get("uri"), row.get("file")])
+        let point = s.code().get("Position").make([s.n(line - 1), s.n(0)])
+        let range = s.code().get("Range").make([point, point])
+        picks.push(s.obj().with("label", row.get("name")).with("description", s.s("$file:$line")).with("uri", uri).with("range", range))
+    }
+    let options = s.obj().with("title", s.s("Direct callers of $target")).with("matchOnDescription", s.b(true))
+    s.window().call("showQuickPick", [picks, options]).call("then", [s.bind("reveal", [])])
+}
+
+priv fn show_syntax(s: V, doc: V, nodes: V) -> V needs { Node } {
+    if nodes.count() == 0 { return s.error("No syntax tree is available at the cursor.") }
+    for i in 0..nodes.count() {
+        let item = nodes.at(i)
+        let range = s.range(item.get("range"))
+        let line = range.get("start").get("line").number() + 1
+        let field = item.get("description").text()
+        item.set("description", s.s("$field  ·  line $line"))
+        item.set("range", range)
+        item.set("uri", doc.get("uri"))
+    }
+    let options = s.obj().with("title", s.s("Blood syntax at cursor")).with("placeHolder", s.s("Select a node to highlight its source"))
+    s.window().call("showQuickPick", [nodes, options]).call("then", [s.bind("reveal", [])])
+}
+
+priv fn reveal(s: V, pick: V) -> V needs { Node } {
+    if !pick.exists() { return s.none() }
+    s.window().call("showTextDocument", [pick.get("uri"), s.obj().with("selection", pick.get("range"))])
+}

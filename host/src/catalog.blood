@@ -1,0 +1,136 @@
+namespace addon
+
+/// Virtual Markdown documents avoid unsaved editor tabs for generated reports.
+priv fn report_document(s: V, p: V, topic: str, content: V) -> V needs { Node } {
+    let name = p.get("folder").get("name").text()
+    let parts = s.obj().with("scheme", s.s("blood-report")).with("path", s.s("/$name/$topic.md"))
+        .with("query", p.get("folder").get("uri").uri_key())
+    let uri = s.code().get("Uri").call("from", [parts])
+    let _ = s.get("reports").call("set", [uri.uri_key(), content])
+    let _ = s.get("reportsChanged").call("fire", [uri])
+    s.commands().call("executeCommand", [s.s("markdown.showPreview"), uri])
+}
+
+priv fn status(s: V, p: V) -> V needs { Node } {
+    let version = p.get("version").text()
+    let compiler = p.get("compiler").text()
+    let cwd = p.get("cwd").text()
+    let server = if p.get("server").get("closed").flag() { "Stopped" }
+        else if p.get("server").get("live").flag() { "Running" } else { "Starting" }
+    let worker = if p.get("worker").get("closed").flag() { "Stopped" }
+        else if p.get("worker").get("live").flag() { "Running" } else { "Starting" }
+    let ai = if ai_allowed(s) { "Enabled for this workspace" } else { "Off" }
+    let host = s.global().get("process")
+    let platform = host.get("platform").text()
+    let arch = host.get("arch").text()
+    s.log("Blood $version · $platform-$arch\nProject: $cwd\nCompiler: $compiler\nLanguage server: $server\nTree-sitter and index: $worker\nMCP tools: $ai")
+    s.get("output").call("show", [s.b(true)])
+}
+
+priv fn pick_catalog(s: V, p: V, key: str, report: V) -> V needs { Node } {
+    let items = report.get(key)
+    let picks = s.list([])
+    let packages = key == "packages"
+    for i in 0..items.count() {
+        let row = items.at(i)
+        let label = if packages { row.get("name") } else { row.get("title") }
+        let details = if packages { row.get("category") } else { row.get("id") }
+        let desc = details.text()
+        if row.get("early").flag() { desc.push(" · early") }
+        if packages && !row.get("external").flag() { desc.push(" · internal") }
+        picks.push(s.obj().with("label", label).with("description", s.s(desc))
+            .with("detail", row.get("summary")).with("row", row))
+    }
+    let title = if packages { "Blood packages" } else { "Blood guides" }
+    let opts = s.obj().with("title", s.s(title)).with("matchOnDescription", s.b(true)).with("matchOnDetail", s.b(true))
+    s.window().call("showQuickPick", [picks, opts]).call("then", [s.bind("catalogPick", [p])])
+}
+
+priv fn catalog_pick(s: V, p: V, pick: V) -> V needs { Node } {
+    if !pick.exists() || p.get("disposed").flag() { return s.none() }
+    let row = pick.get("row")
+    if row.get("id").exists() { return query_cli(s, p, "guide", s.list([s.s("guide"), row.get("id")])) }
+    let name = row.get("name").text()
+    if !row.get("external").flag() {
+        return s.window().call("showInformationMessage", [s.s("$name is internal to the Blood repository.")])
+    }
+    let args = s.strings(["pkg", "add", name.clone()])
+    let caps = row.get("caps").call("join", [s.s(",")]).text()
+    if caps != "" { args.push(s.s("--caps")); args.push(s.s(caps)) }
+    let ffi = row.get("ffi").text()
+    let summary = row.get("summary").text()
+    let access = if caps == "" { "None" } else { caps.clone() }
+    let detail = "$summary\n\nCapabilities: $access\nFFI: $ffi"
+    let options = s.obj().with("modal", s.b(true)).with("detail", s.s(detail))
+    let prompt = s.s("Blood package · $name")
+    s.window().call("showInformationMessage", [prompt, options, s.s("Preview Changes"), s.s("Copy Command")])
+        .call("then", [s.bind("packageChoice", [p, args])])
+}
+
+priv fn package_choice(s: V, p: V, args: V, choice: V) -> V needs { Node } {
+    if !choice.exists() || p.get("disposed").flag() { return s.none() }
+    if choice.text() == "Copy Command" {
+        let command = args.call("join", [s.s(" ")]).text()
+        return s.code().get("env").get("clipboard").call("writeText", [s.s("blood $command")])
+    }
+    args.push(s.s("--dry-run"))
+    query_cli(s, p, "previewPackage", args)
+}
+
+priv fn package_preview(s: V, p: V, report: V, args: V) -> V needs { Node } {
+    let name = report.get("dep").text()
+    if !report.get("changed").flag() { return s.window().call("showInformationMessage", [s.s("$name is already installed.")]) }
+    let detail = report.get("rendered").text()
+    for key in ["added", "updated", "removed"] {
+        let rows = report.get(key)
+        for i in 0..rows.count() {
+            let dep = rows.at(i).get("name").text()
+            let version = rows.at(i).get("version").text()
+            detail.push("\n$key · $dep $version")
+        }
+    }
+    let opts = s.obj().with("modal", s.b(true)).with("detail", s.s(detail))
+    let command = args.call("slice", [s.n(0), s.n(args.count() - 2)])
+    s.window().call("showInformationMessage", [s.s("Add $name to this project?"), opts, s.s("Add Package")])
+        .call("then", [s.bind("applyPackage", [p, command])])
+}
+
+priv fn toolchains(s: V, p: V, output: str) -> V needs { Node } {
+    let items = s.list([])
+    for line in output.split("\n") {
+        let fields = line.split_whitespace()
+        for field in fields {
+            if !bloodcode.supported(field) { continue }
+            let desc = if p.get("version").text() == field { "Current" } else { "Installed" }
+            items.push(s.obj().with("label", s.s(field)).with("description", s.s(desc)))
+            break
+        }
+    }
+    if items.count() == 0 { return s.error("No compatible toolchains found. Install Blood 0.0.28 or newer.") }
+    let opts = s.obj().with("title", s.s("Pin a Blood toolchain for this project"))
+    s.window().call("showQuickPick", [items, opts]).call("then", [s.bind("pin", [p])])
+}
+
+priv fn pin(s: V, p: V, pick: V) -> V needs { Node } {
+    if !pick.exists() || p.get("disposed").flag() { return s.none() }
+    let version = pick.get("label").text()
+    let name = p.get("folder").get("name").text()
+    let opts = s.obj().with("modal", s.b(true)).with("detail", s.s("This edits the project manifest and restarts the language server."))
+    s.window().call("showInformationMessage", [s.s("Pin Blood $version for $name?"), opts, s.s("Pin Toolchain")])
+        .call("then", [s.bind("applyPin", [p, pick.get("label")])])
+}
+
+priv fn apply_project_change(s: V, p: V, action: str, data: V, choice: V) -> V needs { Node } {
+    if !choice.exists() || p.get("disposed").flag() || !enabled(s) { return s.none() }
+    let docs = s.workspace().get("textDocuments")
+    for i in 0..docs.count() {
+        let doc = docs.at(i)
+        let path = doc.get("uri").get("path").text()
+        if doc.get("isDirty").flag() && s.project(doc.get("uri")).same(p)
+            && (path.ends_with("/package.blood") || path.ends_with("/workspace.blood") || path.ends_with("/package.lock")) {
+            return s.error("Save manifest and lockfile edits before changing the project.")
+        }
+    }
+    if action == "applyPin" { return query_cli(s, p, "pin", s.list([s.s("toolchain"), s.s("use"), data])) }
+    task(s, p, "pkg add", data)
+}
