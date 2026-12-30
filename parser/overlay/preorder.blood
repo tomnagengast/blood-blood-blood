@@ -1,0 +1,24 @@
+namespace tree_sitter
+
+/// Iterate the visible CST, retaining exact parentage even for missing or zero-width nodes.
+/// Begin with query_cursor_exec_root. Reuse the runtime's own alias and offset handling.
+pub fn next_preorder(mut c: QueryCursor, tree: Tree, lang: Language) -> Option<(QueryNode, u32, u16)> {
+    if c.stack.len() == 0 { return .None }
+    let node = qc_entry_node(tree, lang, c.stack, c.root_alias_symbol, c.stack.len() - 1)
+    let field = qc_current_status(c.stack, tree, lang, mut c.named_work).field_id
+    let depth = c.depth
+    let step = qc_goto_first_child_internal(mut c.stack, tree, lang)
+    loop {
+        match step {
+            .Visible => { c.depth += 1; break },
+            .Hidden => { step = qc_goto_first_child_internal(mut c.stack, tree, lang) },
+            .None => {
+                if c.depth == 0 { c.stack.clear(); break }
+                c.depth -= 1
+                step = qc_goto_next_sibling_internal(mut c.stack, tree, lang)
+                if step == .None { let _ = qc_goto_parent(mut c.stack) }
+            },
+        }
+    }
+    .Some((node, depth, field))
+}

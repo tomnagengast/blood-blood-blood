@@ -1,0 +1,393 @@
+/// Port of editors/tree-sitter/src/scanner.c from Blood v0.0.28 (MIT, © 2026 Anomaly).
+/// The token order is part of the generated grammar's external scanner ABI.
+namespace tree_sitter
+
+priv const STRING_CONTENT: u64 = 0
+priv const RAW_STRING: u64 = 1
+priv const NO_NL_LBRACKET: u64 = 2
+priv const NO_NL_LPAREN: u64 = 3
+priv const NO_NL_CLOSURE_LBRACE: u64 = 4
+priv const MEMBER_DOT: u64 = 5
+priv const VIEW_EOL: u64 = 6
+priv const APPLIED_END: u64 = 7
+priv const APPLIED_LBRACE: u64 = 8
+priv const TYPE_ARG_NL: u64 = 9
+priv const NO_POSTFIX_OPEN: u64 = 10
+priv const NO_POSTFIX_BRACE: u64 = 11
+priv const NO_DETACHED_DOT: u64 = 12
+priv const NO_MEMBER_DOT: u64 = 13
+priv const TAG_OPEN: u64 = 14
+priv const PLAIN_STRING_HOLE: u64 = 15
+priv const ERROR_SENTINEL: u64 = 17
+
+priv fn newline(c: u32) -> bool { c == '\n' || c == '\r' }
+
+priv fn hspace(c: u32) -> bool {
+    c == ' ' || c == '\t' || c == 11 || c == 12 || c == 0xfeff || c == 0x2060 || c == 0x200b
+}
+
+priv fn variant(c: u32) -> bool { ('A' <= c && c <= 'Z') || c == '{' }
+priv fn first(c: u32) -> bool { is_c_walpha(c) || c == '_' }
+priv fn word(c: u32) -> bool { first(c) || is_c_wdigit(c) }
+priv fn string_stop(c: u32) -> bool { c == '"' || c == '\\' || c == '$' }
+
+priv struct Probe {
+    priv lex: ExtLexer,
+    priv left: u32 = std.u32.MAX,
+}
+
+priv struct Stop {}
+
+@inline
+priv fn Probe.take(mut p: Probe, src: [u8]) -> u32 fails { Stop } {
+    if p.lex.at_eof || p.left == 0 { fail Stop {} }
+    p.left -= 1
+    let c = p.lex.lookahead
+    ext_advance(mut p.lex, src, false)
+    c
+}
+
+priv fn Probe.peek(mut p: Probe, src: [u8]) -> (u32, bool) fails { Stop } {
+    let nl = false
+    while !p.lex.at_eof {
+        let c = p.lex.lookahead
+        if newline(c) { nl = true }
+        else if c == '/' {
+            let _ = p.take(src)?
+            if p.lex.lookahead != '/' { return ('/', nl) }
+            while !p.lex.at_eof && !newline(p.lex.lookahead) { let _ = p.take(src)? }
+            continue
+        } else if !hspace(c) { return (c, nl) }
+        let _ = p.take(src)?
+    }
+    (0, nl)
+}
+
+priv enum Keyword { Other, From, Fails, Ownership, View }
+
+priv fn Probe.ident(mut p: Probe, src: [u8]) -> Keyword fails { Stop } {
+    let start = p.lex.pos.to_u64()
+    if !first(p.lex.lookahead) { fail Stop {} }
+    if p.lex.lookahead == 'r' {
+        let _ = p.take(src)?
+        if p.lex.lookahead == '#' {
+            let _ = p.take(src)?
+            if !first(p.lex.lookahead) { fail Stop {} }
+        }
+    }
+    while word(p.lex.lookahead) { let _ = p.take(src)? }
+    let w = src[start..p.lex.pos.to_u64()]
+    if w.eq("from") { return .From }
+    if w.eq("fails") { return .Fails }
+    if w.eq("move") || w.eq("mut") { return .Ownership }
+    if w.eq("view") { return .View }
+    .Other
+}
+
+/// Starting just after r, consume a raw literal or return the count of unmatched hashes.
+priv fn Probe.raw(mut p: Probe, src: [u8]) -> Option<u32> fails { Stop } {
+    let hashes: u32 = 0
+    while p.lex.lookahead == '#' {
+        hashes += 1
+        let _ = p.take(src)?
+    }
+    if p.lex.lookahead != '"' { return .Some(hashes) }
+    let _ = p.take(src)?
+    loop {
+        if p.take(src)? != '"' { continue }
+        let k: u32 = 0
+        while k < hashes && p.lex.lookahead == '#' { k += 1; let _ = p.take(src)? }
+        if k == hashes { return .None }
+    }
+}
+
+priv fn Probe.quoted(mut p: Probe, src: [u8], depth: u64, interp: bool, hole: bool) fails { Stop } {
+    let delimiter = p.take(src)?
+    let block = false
+    if delimiter == '"' && p.lex.lookahead == '"' {
+        let _ = p.take(src)?
+        if p.lex.lookahead != '"' { return }
+        if !interp { fail Stop {} }
+        let _ = p.take(src)?
+        block = true
+    }
+    let quotes: u64 = 0
+    loop {
+        let c = p.take(src)?
+        if c == delimiter {
+            quotes += 1
+            if !block || quotes == 3 { return }
+            continue
+        }
+        quotes = 0
+        if c == '\\' {
+            let escaped = p.take(src)?
+            if delimiter == '\'' && newline(escaped) { fail Stop {} }
+        } else if delimiter == '\'' && newline(c) { fail Stop {} }
+        else if c == '$' && interp {
+            if p.lex.lookahead == '$' { let _ = p.take(src)? }
+            else if p.lex.lookahead == '{' { p.balanced(src, depth + 1, hole)? }
+        }
+    }
+}
+
+/// Quoted syntax splices balance all delimiters and skip comments. Plain string holes
+/// count braces only, disallow comments and keep non-ASCII words intact.
+priv fn Probe.balanced(mut p: Probe, src: [u8], depth: u64, hole: bool) fails { Stop } {
+    if depth >= 64 { fail Stop {} }
+    let stack: [u32; 64] = [0; 64]
+    stack[0] = p.take(src)?
+    let sp: u64 = 1
+    while sp > 0 {
+        let c = p.lex.lookahead
+        let child = if hole { depth } else { depth + sp }
+        if c == '/' {
+            let _ = p.take(src)?
+            if hole && (p.lex.lookahead == '/' || p.lex.lookahead == '*') { fail Stop {} }
+            if p.lex.lookahead == '/' {
+                while !p.lex.at_eof && !newline(p.lex.lookahead) { let _ = p.take(src)? }
+            }
+        } else if hole && c == '\\' { fail Stop {} }
+        else if c == '"' || c == '\'' { p.quoted(src, child, c == '"', hole)? }
+        else if first(c) || (hole && (word(c) || c >= 128)) {
+            let _ = p.take(src)?
+            if c == 'r' {
+                let .Some(hashes) = p.raw(src)? else { continue }
+                if hole && hashes > 1 { continue }
+            } else if (c == 'b' || c == 'c') && p.lex.lookahead == '"' {
+                p.quoted(src, child, false, hole)?
+                continue
+            }
+            while word(p.lex.lookahead) || (hole && p.lex.lookahead >= 128) { let _ = p.take(src)? }
+        } else {
+            let _ = p.take(src)?
+            if hole {
+                if c == '{' { sp += 1 }
+                if c == '}' { sp -= 1 }
+            } else if c == '(' || c == '[' || c == '{' {
+                if depth + sp >= 64 { fail Stop {} }
+                stack[sp] = c
+                sp += 1
+            } else if c == ')' || c == ']' || c == '}' {
+                sp -= 1
+                let want: u32 = if c == ')' { '(' } else if c == ']' { '[' } else { '{' }
+                if stack[sp] != want { fail Stop {} }
+            }
+        }
+    }
+}
+
+priv fn Probe.token(mut p: Probe, src: [u8]) -> u32 fails { Stop } {
+    let (c, _) = p.peek(src)?
+    if c == 0 || c == '/' { fail Stop {} }
+    c
+}
+
+priv fn Probe.brace_list(mut p: Probe, src: [u8]) fails { Stop } {
+    let _ = p.take(src)?
+    while p.token(src)? != '}' {
+        let _ = p.ident(src)?
+        while p.token(src)? == '.' {
+            let _ = p.take(src)?
+            let _ = p.token(src)?
+            let _ = p.ident(src)?
+        }
+        if p.lex.lookahead == ',' { let _ = p.take(src)? }
+    }
+    let _ = p.take(src)?
+}
+
+priv enum Prev { Other, Dot, Brace, Pipe, View }
+
+/// Detect a trailing closure without eating a block or struct literal. The grammar
+/// validates the header. This bounded lookahead recognizes its top-level arrow.
+priv fn Probe.closure(mut p: Probe, src: [u8]) -> bool fails { Stop } {
+    p.left = 4096
+    let start = p.token(src)?
+    let paren = start == '('
+    let prev: Prev = .Other
+    if !paren && start != '=' {
+        if p.ident(src)? is .Ownership {
+            let _ = p.token(src)?
+            let _ = p.ident(src)?
+        }
+        let sep = p.token(src)?
+        if sep != '=' {
+            if sep != ',' && sep != ':' { return false }
+            let _ = p.take(src)?
+            if sep == ':' {
+                if p.lex.lookahead == ':' { return false }
+                prev = .Pipe
+            }
+        }
+    }
+    let stack: [u32; 64] = [0; 64]
+    let sp: u64 = 0
+    let pipes: u64 = 0
+    loop {
+        let (c, nl) = p.peek(src)?
+        if nl && prev is .View { prev = .Other }
+        let next: Prev = .Other
+        if c == '=' {
+            let _ = p.take(src)?
+            return p.lex.lookahead == '>' && sp == 0 && pipes == 0
+        } else if c == '{' {
+            if !(prev is .Brace) { return false }
+            p.brace_list(src)?
+        } else if c == '$' {
+            let _ = p.take(src)?
+            if p.token(src)? == '(' { p.balanced(src, sp, false)? }
+            else { let _ = p.ident(src)? }
+        } else if c == '(' || c == '[' || c == '<' {
+            if sp == 64 { return false }
+            stack[sp] = p.take(src)?
+            sp += 1
+        } else if c == ')' || c == ']' || c == '>' {
+            if sp == 0 { return false }
+            sp -= 1
+            let top = stack[sp]
+            if !((c == ')' && top == '(') || (c == ']' && (top == '[' || top == ';')) ||
+                (c == '>' && top == '<')) { return false }
+            let _ = p.take(src)?
+            if sp == 0 && paren {
+                let _ = p.token(src)?
+                if p.take(src)? != '-' || p.take(src)? != '>' { return false }
+                paren = false
+                next = .Pipe
+            }
+        } else if c == ';' {
+            if sp == 0 || stack[sp - 1] != '[' { return false }
+            stack[sp - 1] = p.take(src)?
+        } else if c == '|' {
+            let _ = p.take(src)?
+            if p.lex.lookahead == '|' { let _ = p.take(src)? }
+            else if sp == 0 {
+                if prev is .Pipe || prev is .View {
+                    if pipes == 64 { return false }
+                    pipes += 1
+                } else if pipes > 0 { pipes -= 1 }
+                else { return false }
+            }
+        } else if c == '-' || c == ':' {
+            let _ = p.take(src)?
+            if c == '-' && p.take(src)? != '>' { return false }
+            if c == ':' && p.lex.lookahead == ':' { return false }
+            if sp == 0 { next = .Pipe }
+        } else if c == '.' {
+            let _ = p.take(src)?
+            if p.lex.lookahead == '.' { return false }
+            next = .Dot
+        } else if c == ',' { let _ = p.take(src)? }
+        else if is_c_wdigit(c) {
+            if sp == 0 || (stack[sp - 1] != '<' && stack[sp - 1] != ';') { return false }
+            while word(p.lex.lookahead) { let _ = p.take(src)? }
+        } else if first(c) {
+            let k = p.ident(src)?
+            if !(prev is .Dot) {
+                if k is .From || k is .Fails { next = .Brace }
+                else if sp == 0 && k is .Ownership { next = .Pipe }
+                else if sp == 0 && k is .View { next = .View }
+            }
+        } else { return false }
+        prev = next
+    }
+}
+
+priv fn Probe.scan(mut p: Probe, src: [u8], valid: [u8]) -> Option<u64> fails { Stop } {
+    if valid[ERROR_SENTINEL] != 0 { return .None }
+    if valid[STRING_CONTENT] != 0 && !p.lex.at_eof && !string_stop(p.lex.lookahead) {
+        while !p.lex.at_eof && !string_stop(p.lex.lookahead) { let _ = p.take(src)? }
+        return .Some(STRING_CONTENT)
+    }
+    if valid[PLAIN_STRING_HOLE] != 0 && p.lex.lookahead == '$' {
+        p.left = 4096
+        let _ = p.take(src)?
+        if p.lex.lookahead != '{' { return .None }
+        p.balanced(src, 0, true)?
+        return .Some(PLAIN_STRING_HOLE)
+    }
+    if valid[STRING_CONTENT] != 0 { return .None }
+    let postfix = valid[NO_POSTFIX_OPEN] == 0
+    if valid[TAG_OPEN] != 0 && postfix && p.lex.lookahead == '"' { return .Some(TAG_OPEN) }
+
+    let applied = valid[APPLIED_END] != 0
+    let member = valid[MEMBER_DOT] != 0 && valid[NO_MEMBER_DOT] == 0
+    if applied || valid[APPLIED_LBRACE] != 0 || valid[TYPE_ARG_NL] != 0 {
+        ext_mark_end(mut p.lex)
+    }
+    let nl = false
+    let space = false
+    while !p.lex.at_eof {
+        if newline(p.lex.lookahead) { nl = true }
+        else if hspace(p.lex.lookahead) { space = true }
+        else { break }
+        ext_advance(mut p.lex, src, true)
+    }
+    let c = p.lex.lookahead
+    if applied {
+        if c == '/' {
+            let _ = p.take(src)?
+            if !nl || p.lex.lookahead == '/' { return .None }
+            return .Some(APPLIED_END)
+        }
+        if p.lex.at_eof || c == ')' || c == ']' || c == '}' || c == ',' || c == ';' { return .Some(APPLIED_END) }
+        if nl {
+            if c != '.' { return .Some(APPLIED_END) }
+            let _ = p.take(src)?
+            if p.lex.lookahead == '.' || !member || variant(p.lex.lookahead) { return .Some(APPLIED_END) }
+            ext_mark_end(mut p.lex)
+            let (next, _) = p.peek(src)?
+            if variant(next) { return .None }
+            return .Some(MEMBER_DOT)
+        }
+    }
+    if valid[APPLIED_LBRACE] != 0 && !nl && c == '{' { return .Some(APPLIED_LBRACE) }
+    if valid[TYPE_ARG_NL] != 0 && nl {
+        if c == 'f' {
+            p.left = 4096
+            let k = p.ident(src) ?? .Other
+            if k is .From || k is .Fails {
+                let (next, after_nl) = p.peek(src) ?? (0u32, false)
+                if next == '{' || (k is .Fails && !after_nl && first(next)) { return .None }
+            }
+        }
+        if word(c) || c == '(' || c == '[' || c == '|' || c == '$' { return .Some(TYPE_ARG_NL) }
+    }
+    if valid[VIEW_EOL] != 0 && c == 'v' {
+        if !(p.ident(src)? is .View) { return .None }
+        ext_mark_end(mut p.lex)
+        while hspace(p.lex.lookahead) { let _ = p.take(src)? }
+        if newline(p.lex.lookahead) || (p.take(src)? == '/' && p.lex.lookahead == '/') { return .Some(VIEW_EOL) }
+        return .None
+    }
+    let token: u64 = if valid[RAW_STRING] != 0 && c == 'r' { RAW_STRING }
+        else if valid[NO_NL_LBRACKET] != 0 && postfix && !nl && c == '[' { NO_NL_LBRACKET }
+        else if valid[NO_NL_LPAREN] != 0 && postfix && !nl && c == '(' { NO_NL_LPAREN }
+        else if valid[NO_NL_CLOSURE_LBRACE] != 0 && valid[NO_POSTFIX_BRACE] == 0 && !nl && c == '{' { NO_NL_CLOSURE_LBRACE }
+        else if member && c == '.' && !(valid[NO_DETACHED_DOT] != 0 && space && !nl) { MEMBER_DOT }
+        else { return .None }
+    let _ = p.take(src)?
+    if token == RAW_STRING && p.raw(src)? is .Some(_) { return .None }
+    ext_mark_end(mut p.lex)
+    if token == NO_NL_CLOSURE_LBRACE && !p.closure(src)? { return .None }
+    if token == MEMBER_DOT {
+        if p.lex.lookahead == '.' { return .None }
+        if nl {
+            let (next, _) = p.peek(src)?
+            if variant(next) { return .None }
+        }
+    }
+    .Some(token)
+}
+
+priv fn blood_scan(lang: Language, state: u16, mut lex: ExtLexer, src: [u8]) -> bool {
+    let width = lang.external_token_count.to_u64()
+    let i = state.to_u64() * width
+    if width != 18 || i + width > lang.ext_states.len() { return false }
+    let p = Probe { lex: lex }
+    let result = p.scan(src, lang.ext_states[i..i + width]) ?? .None
+    lex = p.lex
+    let .Some(token) = result else { return false }
+    lex.result_symbol = token.to_u16()
+    true
+}

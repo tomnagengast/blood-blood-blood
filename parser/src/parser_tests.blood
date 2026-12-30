@@ -1,0 +1,66 @@
+namespace bloodtree
+
+/// Render visible named nodes in the format used by the upstream grammar fixtures.
+priv fn outline(tree: Vec<Node>) -> str {
+    let out = std.bytes.Bytes.new()
+    let path = Vec.new<u64>()
+    for i in 0..tree.len() {
+        if !tree[i].named { continue }
+        let parent = tree[i].parent
+        while parent is .Some(p) {
+            if tree[p].named { break }
+            parent = tree[p].parent
+        }
+        while path.len() > 0 && path[path.len() - 1] != (parent ?? std.u64.MAX) {
+            path.truncate(path.len() - 1)
+            out.push_byte(')')
+        }
+        if !tree[i].field.is_empty() {
+            out.push_str(tree[i].field)
+            out.push_byte(':')
+        }
+        path.push(i)
+        out.push_byte('(')
+        out.push_str(tree[i].kind)
+    }
+    for _ in path { out.push_byte(')') }
+    move out.into_str_lossy()
+}
+
+test "edits reproduce the named trees and fields in the Blood grammar corpus" {
+    provide { std.sys.SystemFs } {
+        let data = std.sys.Fs.read("parser/blood.bstb")?
+        let parser = load(data.view_of())?
+        let doc = parse(mut parser, "")
+        for name in ["regression", "strings"] {
+            let fixtures = std.sys.Fs.read_text(".build/blood/editors/tree-sitter/test/corpus/$name.txt")?
+            let parts = fixtures.split("\n---\n")
+            for i in 0..parts.len() - 1 {
+                let start = parts[i].rfind("===\n")? + 4
+                update(mut parser, mut doc, parts[i][start..parts[i].len()].clone())
+                let actual = outline(nodes(parser, doc))
+                if parts[i].contains("\n:error\n") {
+                    assert actual.contains("(ERROR")
+                } else {
+                    let end = parts[i + 1].find("===") ?? parts[i + 1].len()
+                    let expected = parts[i + 1][0..end].clone()
+                    assert actual == std.text.join(expected.split_whitespace(), "")
+                }
+            }
+        }
+    }
+}
+
+test "renaming a function after a Unicode comment preserves precise UTF-8 byte ranges" {
+    provide { std.sys.SystemFs } {
+        let data = std.sys.Fs.read("parser/blood.bstb")?
+        let parser = load(data.view_of())?
+        let doc = parse(mut parser, "// 🩸\r\nfn longer() {}\nfn bar() {}\n")
+        update(mut parser, mut doc, "// 🩸\r\nfn foo() {}\nfn bar() {}\n")
+        let spans = Vec.new<(u64, u64)>()
+        for n in nodes(parser, doc) {
+            if n.field == "name" { spans.push((n.start, n.end)) }
+        }
+        assert spans == [(12u64, 15u64), (24u64, 27u64)]
+    }
+}

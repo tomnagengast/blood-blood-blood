@@ -1,0 +1,29 @@
+--- scanner.blood
++++ scanner.blood
+@@ -55,2 +55,3 @@
+     JavaScript,
++    Blood,
+ }
+@@ -66,2 +67,5 @@
+     }
++    if lang_name_eq(lang, "blood") {
++        return ExtScanner { kind: .Blood }
++    }
+     if lang_name_eq(lang, "javascript") {
+@@ -76,3 +80,3 @@
+     }
+-    lang_name_eq(lang, "javascript")
++    lang_name_eq(lang, "javascript") || lang_name_eq(lang, "blood")
+ }
+@@ -90,2 +94,3 @@
+         .JavaScript => { () },
++        .Blood => { () },
+     }
+@@ -98,2 +103,3 @@
+         .JavaScript => { () },
++        .Blood => { () },
+     }
+@@ -559,2 +565,3 @@
+         .JavaScript => js_scan(lang, ext_lex_state, mut lex, src),
++        .Blood => blood_scan(lang, ext_lex_state, mut lex, src),
+     }

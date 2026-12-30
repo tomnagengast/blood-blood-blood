@@ -1,0 +1,7 @@
+Package {
+    name: "bloodtree"
+    src: "src"
+    deps: [Dep { name: "tree_sitter", source: .Path { path: "../.build/tree_sitter" }, caps: [.Random] }]
+    caps: [.Random]
+    test_caps: [.Fs]
+}

@@ -1,0 +1,94 @@
+namespace bloodtree
+
+pub struct Parser {
+    priv lang: tree_sitter.Language,
+    priv runtime: tree_sitter.Parser,
+    priv names: Vec<str>,
+    priv fields: Vec<str>,
+}
+
+pub struct Document {
+    priv tree: tree_sitter.Tree,
+    priv source: str,
+}
+
+/// Half-open UTF-8 byte offsets. Parent indexes refer to this document's preorder array.
+pub struct Node {
+    pub kind: str,
+    pub field: str,
+    pub start: u64,
+    pub end: u64,
+    pub parent: Option<u64>,
+    pub named: bool,
+}
+
+pub fn load(data: [u8]) -> Parser fails { tree_sitter.BadTable } {
+    let lang = tree_sitter.load_language(data)?
+    let runtime = tree_sitter.parser_new()
+    if !tree_sitter.lang_name_eq(lang, "blood") || !tree_sitter.parser_set_scanner(mut runtime, lang) {
+        fail tree_sitter.BadTable { msg: "expected a Blood Tree-sitter table" }
+    }
+    let names = Vec.new<str>()
+    for sym in 0..tree_sitter.lang_symbol_count(lang).to_u64() {
+        let name = tree_sitter.lang_symbol_name(lang, sym.to_u16()) ?? ""
+        names.push(std.text.from_utf8_lossy(name))
+    }
+    let fields = Vec.new<str>()
+    for id in 0..=tree_sitter.lang_field_count(lang).to_u64() {
+        let field = tree_sitter.lang_field_name(lang, id.to_u16()) ?? ""
+        fields.push(std.text.from_utf8_lossy(field))
+    }
+    Parser { lang: move lang, runtime: move runtime, names: move names, fields: move fields }
+}
+
+pub fn parse(mut parser: Parser, source: str) -> Document {
+    let tree = tree_sitter.parse_fresh(mut parser.runtime, parser.lang, source)
+    Document { tree: move tree, source: source.clone() }
+}
+
+priv fn changed_range(old: [u8], new: [u8]) -> tree_sitter.InputEdit {
+    let start: u64 = 0
+    let a = old.len()
+    let b = new.len()
+    while start < a && start < b && old[start] == new[start] { start += 1 }
+    while start < a && start < b && old[a - 1] == new[b - 1] { a -= 1; b -= 1 }
+    tree_sitter.InputEdit {
+        start_byte: start.to_u32(),
+        old_end_byte: a.to_u32(),
+        new_end_byte: b.to_u32(),
+        start_point: tree_sitter.point_for_offset(old, start.to_u32()),
+        old_end_point: tree_sitter.point_for_offset(old, a.to_u32()),
+        new_end_point: tree_sitter.point_for_offset(new, b.to_u32()),
+    }
+}
+
+pub fn update(mut parser: Parser, mut doc: Document, source: str) {
+    if doc.source == source { return }
+    let root = tree_sitter.tree_root(doc.tree) ?? tree_sitter.NODE_NONE
+    let edit = changed_range(doc.source, source)
+    let edited = tree_sitter.parser_edit_tree(mut parser.runtime, mut doc.tree, root, edit)
+    tree_sitter.parse_incremental(mut parser.runtime, mut doc.tree, parser.lang, source, edited, source.len())
+    doc.source = source.clone()
+}
+
+pub fn nodes(parser: Parser, doc: Document) -> Vec<Node> {
+    let cursor = tree_sitter.query_cursor_new()
+    tree_sitter.query_cursor_exec_root(mut cursor, doc.tree)
+    let path = Vec.new<u64>()
+    let out = Vec.new<Node>()
+    while tree_sitter.next_preorder(mut cursor, doc.tree, parser.lang) is .Some((node, depth, field)) {
+        path.truncate(depth.to_u64())
+        let parent: Option<u64> = if depth == 0 { .None } else { .Some(path[path.len() - 1]) }
+        path.push(out.len())
+        let sym = node.kind_symbol().to_u64()
+        out.push(Node {
+            kind: if sym < parser.names.len() { parser.names[sym].clone() } else { "ERROR" },
+            field: parser.fields[field.to_u64()].clone(),
+            start: node.start_byte.to_u64(),
+            end: node.end_byte.to_u64(),
+            parent: parent,
+            named: node.is_named(),
+        })
+    }
+    out
+}
