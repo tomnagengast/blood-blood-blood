@@ -1,0 +1,81 @@
+namespace bloodai
+
+priv const NO_ARGS: str = r#"{"type":"object","properties":{},"additionalProperties":false}"#
+priv const SEARCH: str = r#"{"type":"object","properties":{"query":{"type":"string","minLength":1,"maxLength":128}},"required":["query"],"additionalProperties":false}"#
+priv const SYMBOL: str = r#"{"type":"object","properties":{"symbol":{"type":"string","description":"Fully qualified Blood name","minLength":1,"maxLength":256}},"required":["symbol"],"additionalProperties":false}"#
+priv const TESTS: str = r#"{"type":"object","properties":{"symbol":{"type":"string","description":"Fully qualified Blood name. Omit for all tests.","minLength":1,"maxLength":256}},"additionalProperties":false}"#
+
+priv fn tool(move name: str, move description: str, spec: str) -> mcp.Tool fails { mcp.Error } {
+    mcp.Tool.new(move name, move description, mcp.Schema.parse(spec)?).with_annotations(mcp.Tool.Annotations {
+        read_only_hint: .Some(true), destructive_hint: .Some(false),
+        idempotent_hint: .Some(true), open_world_hint: .Some(false),
+    })
+}
+
+priv fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
+    let topics = std.json.encode(guide_topics())
+    let guide = r#"{"type":"object","properties":{"topic":{"type":"string","enum":TOPICS}},"required":["topic"],"additionalProperties":false}"#
+    [
+        tool("blood_guide", "Read a language guide from the installed compiler.", guide.replace("TOPICS", topics))?,
+        tool("blood_packages", "Search the offline first-party package catalog by name or keyword. Includes capabilities and early packages.", SEARCH)?,
+        tool("blood_symbols", "Fuzzy-find up to 20 workspace symbols, signatures and source files. Use their qualified names for other tools.", SEARCH)?,
+        tool("blood_docs", "Read a Blood symbol's signature, documentation and file, including the standard library.", SYMBOL)?,
+        tool("blood_callers", "Trace direct and transitive callers and tests, with files, lines and depth.", SYMBOL)?,
+        tool("blood_tests", "List workspace tests or tests reaching a symbol, with selection reasons. Never runs test code.", TESTS)?,
+        tool("blood_diagnostics", "Check the saved workspace offline and show lint findings if type checking passes.", NO_ARGS)?,
+        tool("blood_dependencies", "Map module dependencies and cycle groups as Markdown and a Mermaid flowchart.", NO_ARGS)?,
+    ]
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct SearchArgs { query: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct SymbolArgs { symbol: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct GuideArgs { topic: str }
+
+priv fn invoke(compiler: str, call: mcp.Tool.Call) -> str needs { std.sys.Process } fails { QueryError, std.json.Bad } {
+    match call.name {
+        "blood_guide" => {
+            let input = call.decode<GuideArgs>()?
+            if !guide_topics().contains(input.topic) { fail QueryError { message: "Unknown Blood guide." } }
+            run(compiler, ["guide", input.topic])?
+        }
+        "blood_symbols" | "blood_packages" => {
+            let query = call.decode<SearchArgs>()?.query.trim()
+            if query.is_empty() || query.len() > 128 {
+                fail QueryError { message: "Provide a search query of 1 to 128 bytes." }
+            }
+            if call.name == "blood_symbols" { symbols(compiler, query)? } else { packages(compiler, query)? }
+        }
+        "blood_callers" | "blood_docs" | "blood_tests" => {
+            if call.name == "blood_tests" && call.arguments_raw == "{}" { return tests(compiler, "")? }
+            let input = call.decode<SymbolArgs>()?
+            if !valid_symbol(input.symbol) { fail QueryError { message: "Expected a qualified Blood symbol." } }
+            if call.name == "blood_docs" { return docs(compiler, input.symbol)? }
+            if call.name == "blood_tests" { return tests(compiler, input.symbol)? }
+            run(compiler, ["show", "--callers", "--all", input.symbol])?
+        }
+        "blood_diagnostics" | "blood_dependencies" => {
+            if call.arguments_raw != "{}" { fail QueryError { message: "This tool takes no arguments." } }
+            if call.name == "blood_diagnostics" { diagnostics(compiler)? } else {
+                dependency_diagram(run(compiler, ["map", "--deps", "--limit", "1000"], .Json)?)
+            }
+        }
+        _ => fail QueryError { message: "Unknown Blood tool." },
+    }
+}
+
+priv fn call_tool(compiler: str, call: mcp.Tool.Call) -> mcp.Tool.Result needs { std.sys.Process } {
+    try {
+        mcp.Tool.Result.text(limited(invoke(compiler, call)?))
+    } catch {
+        QueryError { message } => mcp.Tool.Result.error(message)
+        std.json.Bad { .. } => mcp.Tool.Result.error("Invalid arguments. See the tool's input schema.")
+    }
+}

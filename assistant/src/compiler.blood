@@ -1,0 +1,183 @@
+namespace bloodai
+
+priv struct QueryError {
+    message: str
+}
+
+priv fn limited(text: str) -> str {
+    if text.len() <= 32_768 { return text.clone() }
+    "${text[0..text.floor_char_boundary(32_768)]}\n\n[Blood result truncated at 32 KiB]"
+}
+
+@derive(std.Json)
+priv struct Refusal {
+    name: str
+    why: str
+}
+
+@derive(std.Json)
+priv struct ErrorReport {
+    @std.Json(default: true) message: str
+    @std.Json(default: true) diagnostics: Vec<str>
+    @std.Json(default: true) refusals: Vec<Refusal>
+}
+
+priv fn explain(text: str) -> str {
+    let errors = std.json.decode<ErrorReport>(text) ?? return limited(text)
+    if !errors.message.is_empty() { return limited(errors.message) }
+    if !errors.diagnostics.is_empty() { return limited(std.text.join(errors.diagnostics, "\n")) }
+    if !errors.refusals.is_empty() {
+        let first = errors.refusals[0]
+        return limited("${first.name} — ${first.why}")
+    }
+    "Blood returned an error without a diagnostic. Check the workspace and installed compiler."
+}
+
+@derive(Copy)
+priv enum Output { Text, Json, Check, Lint }
+
+// Compiler calls use fixed argument lists and inherit the trusted project directory.
+// The compiler can refresh its local cache. Only guide skips frozen mode.
+priv fn run(
+    compiler: str, move args: Vec<str>, format: Output = .Text,
+) -> str needs { std.sys.Process } fails { QueryError } {
+    let cmd = std.sys.command(compiler)
+    if args[0] != "guide" { args.push("--frozen") }
+    args.push(if format is .Json || format is .Check { "--json" } else { "--format=compact" })
+    cmd.args = move args
+    cmd.timeout_ns = 20_000_000_000
+    let result = std.sys.run_bytes(cmd, 16_777_216) catch {
+        err => {
+            if err.kind is .TimedOut { fail QueryError { message: "Blood timed out after 20 seconds." } }
+            fail QueryError { message: "Could not start the configured Blood compiler." }
+        }
+    }
+    if result.timed_out { fail QueryError { message: "Blood timed out after 20 seconds." } }
+    if result.truncated { fail QueryError { message: "The compiler report exceeds 16 MiB." } }
+    let text = std.text.from_utf8_lossy(result.stdout).trim()
+    let errors = std.text.from_utf8_lossy(result.stderr).trim()
+    if result.status is .Code(0) { return text }
+    if (format is .Check || format is .Lint) && result.status is .Code(1) {
+        return if text.is_empty() { errors } else { text }
+    }
+    let reason = if !errors.is_empty() { errors } else if !text.is_empty() { text } else {
+        "Blood stopped without a report. Check the configured compiler and workspace."
+    }
+    fail QueryError { message: explain(reason) }
+}
+
+priv fn report<T: std.Json>(text: str) -> T fails { QueryError } {
+    std.json.decode<T>(text) ?? fail QueryError {
+        message: "Unexpected Blood compiler report. Use Blood 0.0.28 or newer.",
+    }
+}
+
+priv fn is_word(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+}
+
+priv fn valid_symbol(name: str) -> bool {
+    if name.is_empty() || name.len() > 256 { return false }
+    let start = true
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !is_word(c) && (start || (c != '.' && (c < '0' || c > '9'))) { return false }
+        start = c == '.'
+    }
+    !start
+}
+
+priv fn packages(compiler: str, query: str) -> str needs { std.sys.Process } fails { QueryError } {
+    for i in 0..query.len() {
+        let c = query.byte(i)
+        if is_word(c) || (c >= '0' && c <= '9') || c == ' ' || c == '.' || (c == '-' && i > 0) {
+            continue
+        }
+        fail QueryError { message: "Search the package catalog by name or keyword." }
+    }
+    run(compiler, ["pkg", "search", query.clone()])?
+}
+
+@derive(std.Json)
+priv struct Symbol {
+    name: str
+    file: str
+    sig: str
+}
+
+@derive(std.Json)
+priv struct Index {
+    sigs: Vec<Symbol>
+    skipped: u64
+}
+
+priv fn symbols(compiler: str, query: str) -> str needs { std.sys.Process } fails { QueryError } {
+    let data = run(compiler, ["map", "--sig", "--limit", "10000"], .Json)?
+    let index = report<Index>(data)?
+    let names = Vec.with_capacity<str>(index.sigs.len())
+    for item in index.sigs { names.push(item.name.clone()) }
+    let matcher = fuzzy.Matcher.new(.Smart)
+    let ranked = matcher.rank_lines(query, names, 20, .Fuzzy)
+    let text = "Workspace symbols searched: ${names.len()} · Matches shown: ${ranked.len()}"
+    if names.len() == 10_000 { text.push(" (index limit reached)") }
+    if index.skipped > 0 { text.push(" · ${index.skipped} skipped by Blood") }
+    for hit in ranked {
+        let item = index.sigs[hit.index]
+        text.push("\n${item.sig}  (${item.file})")
+    }
+    text
+}
+
+@derive(std.Json)
+priv struct Documentation {
+    file: str
+    text: str
+}
+
+priv fn docs(compiler: str, symbol: str) -> str needs { std.sys.Process } fails { QueryError } {
+    let data = run(compiler, ["show", "--sig", "--docs", symbol.clone()], .Json)?
+    let doc = report<Documentation>(data)?
+    "${doc.file}\n${doc.text}"
+}
+
+@derive(std.Json)
+priv struct TestChoice {
+    name: str
+    path: str
+    reason: str
+    depth: u64
+}
+
+@derive(std.Json)
+priv struct TestPlan {
+    choices: Vec<TestChoice>
+    omitted: u64
+    executed: u64
+}
+
+priv fn tests(compiler: str, symbol: str) -> str needs { std.sys.Process } fails { QueryError } {
+    let args: Vec<str> = ["test", "--offline", "--list"]
+    if !symbol.is_empty() {
+        args.push("--all-reaching")
+        args.push(symbol.clone())
+    }
+    let plan = report<TestPlan>(run(compiler, move args, .Json)?)?
+    let text = "${plan.choices.len()} tests selected · ${plan.omitted} omitted · ${plan.executed} executed"
+    for choice in plan.choices {
+        text.push("\n${choice.name}  (${choice.path}, ${choice.reason}, depth ${choice.depth})")
+    }
+    text
+}
+
+@derive(std.Json)
+priv struct Check {
+    ok: bool
+    diagnostics: Vec<str>
+}
+
+priv fn diagnostics(compiler: str) -> str needs { std.sys.Process } fails { QueryError } {
+    let checks = report<Check>(run(compiler, ["check", "--offline"], .Check)?)?
+    if !checks.ok { return std.text.join(checks.diagnostics, "\n") }
+    let lint = run(compiler, ["lint"], .Lint)?
+    "Blood check passed.\n$lint"
+}

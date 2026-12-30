@@ -1,0 +1,13 @@
+Package {
+    name: "bloodai"
+    caps: [.Stdio, .Process]
+    deps: [
+        Dep { name: "jsonrpc" },
+        Dep { name: "mcp" },
+        Dep { name: "mcp.skills" },
+        Dep { name: "mcp.stdio", caps: [.Stdio] },
+        Dep { name: "graph" },
+        Dep { name: "mermaid" },
+        Dep { name: "fuzzy" }
+    ]
+}

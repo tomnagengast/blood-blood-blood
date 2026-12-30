@@ -1,0 +1,117 @@
+namespace bloodai
+
+@derive(std.Json)
+priv struct Dependency {
+    from: str
+    to: str
+    count: u64
+}
+
+@derive(std.Json)
+priv struct Dependencies {
+    deps: Vec<Dependency>
+    deps_total: u64
+    skipped: u64
+}
+
+priv struct Diagram {
+    summary: str
+    source: str
+}
+
+// Compiler module names can contain arbitrary path characters. Only emit data in quoted labels.
+priv fn module_label(path: str) -> str {
+    let bytes = std.bytes.Bytes.new()
+    let end = path.floor_char_boundary(std.num.min(path.len(), 100))
+    for i in 0..end {
+        let c = path.byte(i)
+        if c >= 128 || is_word(c) || (c >= '0' && c <= '9')
+            || c == '/' || c == '.' || c == '-' || c == ' ' {
+            bytes.push_byte(c)
+        } else {
+            bytes.push_byte('_')
+        }
+    }
+    if end < path.len() { bytes.push_str("…") }
+    bytes.into_str_lossy()
+}
+
+priv fn node(
+    mut g: graph.DiGraph<(), u64>, mut ids: Map<str, graph.NodeId>, path: str,
+) -> graph.NodeId fails { graph.Error } {
+    if ids.lookup(path) is .Some(id) { return id }
+    let id = g.add_node(())?
+    ids.insert(path.clone(), id)
+    id
+}
+
+priv fn draw(data: Dependencies) -> Diagram fails { graph.Error } {
+    let g = graph.DiGraph.new<(), u64>()
+    let ids = Map.new<str, graph.NodeId>()
+    let links = ""
+    let shown = 0u64
+    let visible = 0u64
+    for dep in data.deps {
+        let src = node(mut g, mut ids, dep.from)?
+        let dst = node(mut g, mut ids, dep.to)?
+        let _ = g.add_edge(src, dst, dep.count)?
+        if shown < 64 && g.node_count() <= 48 {
+            links.push("    m${src.index()} -->|${dep.count}| m${dst.index()}\n")
+            shown += 1
+            visible = g.node_count()
+        }
+    }
+
+    let summary = "${g.node_count()} linked modules · ${g.edge_count()} of ${data.deps_total} dependencies"
+    if data.skipped > 0 { summary.push(" · ${data.skipped} skipped by Blood") }
+    if shown == 0 {
+        summary.push("\n\nBlood found no dependencies between modules.")
+        return Diagram { summary, source: "" }
+    }
+    summary.push("\n\nArrows point from each module to the module it uses. Labels count references.")
+    if shown < data.deps_total { summary.push(" Showing the first $shown dependencies.") }
+
+    let source = "flowchart LR\n"
+    let names = ids.keys_view()
+    for i in 0..visible {
+        source.push("    m$i[\"${module_label(names[i])}\"]\n")
+    }
+    source.push(links)
+    let components = g.tarjan_scc()
+    let cycles = 0u64
+    for i in 0..components.len() {
+        let group = components.component(i)
+        if group.len() == 1 && !g.contains_edge(group[0], group[0]) { continue }
+        cycles += 1
+        if cycles <= 8 { summary.push("\n\n**Cycle group $cycles**") }
+        for j in 0..group.len() {
+            let id = group[j].index()
+            if id < visible { source.push("    style m$id stroke:#e25563,stroke-width:3px\n") }
+            if cycles <= 8 && j < 12 { summary.push(" `${module_label(names[id])}`") }
+        }
+        if cycles <= 8 && group.len() > 12 { summary.push(" and ${group.len() - 12} more.") }
+    }
+    if cycles > 8 { summary.push("\n\n${cycles - 8} more cycle groups.") }
+    Diagram { summary, source }
+}
+
+priv fn diagram(report: str) -> Diagram {
+    let data = std.json.decode<Dependencies>(report) ?? return Diagram {
+        summary: "Blood did not return a valid module dependency report.", source: "",
+    }
+    draw(data) ?? Diagram { summary: "The dependency graph exceeds Blood's capacity.", source: "" }
+}
+
+/// Return Markdown with a Mermaid diagram from `blood map --deps --json --limit 1000`.
+pub fn dependency_diagram(report: str) -> str {
+    let chart = diagram(report)
+    if chart.source.is_empty() { return chart.summary }
+    "${chart.summary}\n\n```mermaid\n${chart.source}```\n"
+}
+
+/// Render the same dependencies to a standalone static SVG, or return an empty string.
+pub fn dependency_svg(report: str) -> str {
+    let chart = diagram(report)
+    if chart.source.is_empty() { return "" }
+    mermaid.render_svg(chart.source, mermaid.Style.dark()) ?? ""
+}

@@ -1,0 +1,13 @@
+namespace bloodai
+
+test "a cycle and a caller with special path characters survive diagram export" {
+    let report = r#"{"deps_total":3,"skipped":0,"deps":[
+        {"from":"src/a","to":"src/b","count":2},
+        {"from":"src/b","to":"src/a","count":4},
+        {"from":"src/app\"]\n🩸","to":"src/b","count":3}
+    ]}"#
+    let markdown = dependency_diagram(report)
+    assert markdown.contains("**Cycle group 1** `src/b` `src/a`")
+    assert markdown.contains("m2 -->|3| m1")
+    assert dependency_svg(report).contains(">src/app___🩸</text>")
+}
