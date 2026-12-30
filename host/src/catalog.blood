@@ -11,6 +11,32 @@ priv fn report_document(s: V, p: V, topic: str, content: V) -> V needs { Node } 
     s.commands().call("executeCommand", [s.s("markdown.showPreview"), uri])
 }
 
+/// Most guide topics are Markdown. The overview and signature card use terminal layout.
+priv fn guide_markdown(topic: str, text: str) -> str {
+    if text.starts_with("#") { return text.clone() }
+    let lines = text.split_once("\n") ?? return text.clone()
+    let heading = "# ${lines.before}\n\n"
+    if topic == "std" { return "${heading}~~~~blood\n${lines.after.trim()}\n~~~~\n" }
+    if topic == "overview" {
+        let parts = lines.after.split_once("\n\n") ?? return "${heading}~~~~text\n${lines.after}\n~~~~\n"
+        let in_code = false
+        for line in parts.before.lines() {
+            if line.ends_with(".blood:") {
+                if in_code { heading.push("~~~~\n\n") }
+                heading.push("## `${line[0..line.len() - 1]}`\n\n~~~~blood\n")
+                in_code = true
+            } else { heading.push("$line\n") }
+        }
+        if in_code { heading.push("~~~~\n\n") }
+        return "${heading}~~~~text\n${parts.after.trim()}\n~~~~\n"
+    }
+    text.clone()
+}
+
+priv fn show_guide(s: V, p: V, topic: str, text: str) -> V needs { Node } {
+    report_document(s, p, "Blood $topic", s.s(guide_markdown(topic, text)))
+}
+
 priv fn status(s: V, p: V) -> V needs { Node } {
     let version = p.get("version").text()
     let compiler = p.get("compiler").text()

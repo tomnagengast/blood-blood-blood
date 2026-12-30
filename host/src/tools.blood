@@ -98,7 +98,7 @@ priv fn cli_result(s: V, a: [V]) -> V needs { Node } {
     }
     match a[1].text() {
         "callers" => show_callers(s, p, report),
-        "guide" => report_document(s, p, report.get("topic").text(), report.get("text")),
+        "guide" => show_guide(s, p, a[2].get("args").at(1).text(), report.get("text").text()),
         "toolchains" => toolchains(s, p, report.get("output").text()),
         "pin" => restart(s),
         "previewPackage" => package_preview(s, p, report, a[2].get("args")),
