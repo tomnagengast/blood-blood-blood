@@ -1,4 +1,4 @@
-@scope (body:has([data-blood-document])) {
+@scope (html:has([data-blood-document])) {
   body {
     font-size: 16px;
     line-height: 1.5;
