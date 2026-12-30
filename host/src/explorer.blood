@@ -87,7 +87,10 @@ priv fn problems(s: V, p: V) -> V needs { Node } {
 priv fn project_rows(s: V, p: V) -> V needs { Node } {
     let status = p.get("status")
     if p.get("problem").exists() {
-        return s.list([tree_item(s, "Set Compiler Path", "warning").with("tooltip", p.get("problem")).with("command", status.get("command"))])
+        let path = tree_item(s, "Set Compiler Path", "warning").with("tooltip", p.get("problem")).with("command", status.get("command"))
+        let rows = s.list([path])
+        if p.get("manifest").flag() { rows.push(project_action(s, p, "rewrite", "replace-all")) }
+        return rows
     }
     if !p.get("version").exists() { return s.list([tree_item(s, "Detecting Blood", "loading~spin")]) }
     let (label, icon) = if status.get("busy").flag() { ("Indexing workspace", "loading~spin") }
@@ -99,6 +102,7 @@ priv fn project_rows(s: V, p: V) -> V needs { Node } {
         rows.push(group(s, p, "actions", "Project Tasks", "tools"))
         rows.push(group(s, p, "dependencies", "Dependencies", "package"))
         rows.push(project_action(s, p, "toolchains", "versions"))
+        rows.push(project_action(s, p, "updates", "cloud-download"))
     }
     rows.push(project_action(s, p, "guide", "book"))
     rows

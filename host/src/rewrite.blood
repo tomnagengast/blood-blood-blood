@@ -48,8 +48,13 @@ priv fn rewrite_run(s: V, job: V, phase: str) -> V needs { Node } {
     }
     let args = s.strings(["rewrite"])
     if phase == "list" { args.push(s.s("--list")) }
-    else { args.push(s.s("--pass")); args.push(job.get("pass")) }
-    let opts = s.obj().with("cwd", p.get("cwd")).with("encoding", s.s("utf8"))
+    else if job.get("from").exists() {
+        args.push(s.s("--to"))
+        args.push(job.get("version"))
+        args.push(s.s("--from"))
+        args.push(job.get("from"))
+    } else { args.push(s.s("--pass")); args.push(job.get("pass")) }
+    let opts = s.obj().with("cwd", p.get("cwd")).with("encoding", s.s("utf8")).with("env", local_toolchain(s))
         .with("windowsHide", s.b(true)).with("maxBuffer", s.n(16777216))
     if phase == "apply" {
         args.push(s.s("--apply"))
@@ -66,7 +71,7 @@ priv fn rewrite_run(s: V, job: V, phase: str) -> V needs { Node } {
     s.none()
 }
 
-priv fn rewrite_start(s: V, p: V) -> V needs { Node } {
+priv fn rewrite_start(s: V, p: V, version: V) -> V needs { Node } {
     if !rewrite_current(s, p) || !manifest(s, p.get("cwd")) {
         return s.error("Open a trusted Blood project to preview a rewrite.")
     }
@@ -76,7 +81,7 @@ priv fn rewrite_start(s: V, p: V) -> V needs { Node } {
     let old = p.get("rewrite")
     if old.get("applying").flag() { return s.error("A compiler rewrite is already running in this project.") }
     if old.exists() { let _ = rewrite_done(s, old) }
-    let job = s.promise().with("project", p)
+    let job = s.promise().with("project", p).with("version", version)
     p.set("rewrite", job)
     let _ = rewrite_run(s, job, "list")
     job.get("promise")
@@ -102,10 +107,13 @@ priv fn rewrite_pick(s: V, job: V, passes: V) -> V needs { Node } {
         let pass = passes.at(i)
         choices.push(s.obj().with("label", pass).with("detail", s.s(rewrite_description(pass.text()))))
     }
+    let version = job.get("version").text()
+    choices.push(s.obj().with("label", s.s("Migrate to Blood $version…")).with("migration", s.b(true))
+        .with("detail", s.s("Preview the compiler’s bundled migrations from an earlier release.")))
     job.set("passes", passes)
     let name = job.get("project").get("folder").get("name").text()
-    let options = s.obj().with("title", s.s("Preview a Blood rewrite in $name"))
-        .with("placeHolder", s.s("Choose a compiler pass to preview its changes"))
+    let options = s.obj().with("title", s.s("Preview a Blood $version rewrite in $name"))
+        .with("placeHolder", s.s("Choose a compiler pass or a version migration"))
         .with("matchOnDetail", s.b(true))
     rewrite_next(s, job, s.window().call("showQuickPick", [choices, options]), "rewrite.picked")
 }
@@ -146,7 +154,10 @@ priv fn rewrite_result(s: V, job: V, a: [V]) -> V needs { Node } {
     if phase == "list" { return rewrite_pick(s, job, result.get("passes")) }
     let files = result.get("files")
     let pass = job.get("pass").text()
-    if !files.is_list() || result.get("pass").text() != pass || result.get("applied").flag() != (phase == "apply") {
+    let matches = if job.get("from").exists() {
+        result.get("from").same(job.get("from")) && result.get("to").same(job.get("version"))
+    } else { result.get("pass").same(job.get("pass")) }
+    if !files.is_list() || !matches || result.get("applied").flag() != (phase == "apply") {
         return rewrite_error(s, job, "Unexpected compiler rewrite result. Check the project before continuing.")
     }
     let count = files.count()
@@ -157,8 +168,13 @@ priv fn rewrite_result(s: V, job: V, a: [V]) -> V needs { Node } {
         return rewrite_run(s, job, "apply")
     }
     if phase == "preview" && count > 0 { return rewrite_preview(s, job, files) }
-    let msg = if count == 0 { "Blood found no changes for $pass." } else { "Blood applied $pass to ${rewrite_count(count)}." }
+    let msg = if count == 0 { "Blood found no changes for $pass." } else { "Applied $pass to ${rewrite_count(count)}." }
     let _ = s.window().call("showInformationMessage", [s.s(msg)])
+    if phase == "apply" && count > 0 {
+        let folder = job.get("project").get("folder")
+        if job.get("from").exists() { let _ = restart(s) }
+        let _ = picked_folder(s, s.s("check"), folder)
+    }
     rewrite_done(s, job)
 }
 
@@ -184,9 +200,29 @@ priv fn rewrite_dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
     match action {
         "rewrite.result" => rewrite_result(s, job, a),
         "rewrite.picked" => {
+            if a[1].get("migration").flag() {
+                let version = job.get("version").text()
+                let opts = s.obj().with("title", s.s("Migrate $name to Blood $version"))
+                    .with("prompt", s.s("Enter the version used before upgrading the compiler."))
+                    .with("placeHolder", s.s("0.0.27")).with("validateInput", s.bind("rewrite.validate", [job]))
+                return rewrite_next(s, job, s.window().call("showInputBox", [opts]), "rewrite.source")
+            }
             let choice = a[1].get("label")
             if !job.get("passes").call("includes", [choice]).flag() { return rewrite_done(s, job) }
             job.set("pass", choice)
+            rewrite_run(s, job, "preview")
+        },
+        "rewrite.validate" => {
+            let version = job.get("version").text()
+            if bloodcode.previous_release(a[1].text().trim(), version) { return s.none() }
+            s.s("Enter a three-part release number earlier than $version.")
+        },
+        "rewrite.source" => {
+            let source = a[1].text().trim()
+            let version = job.get("version").text()
+            if !bloodcode.previous_release(source, version) { return rewrite_done(s, job) }
+            job.set("from", s.s(source))
+            job.set("pass", s.s("Blood $source → $version"))
             rewrite_run(s, job, "preview")
         },
         "rewrite.opened" => rewrite_next(s, job, s.window().call("showTextDocument", [a[1]]), "rewrite.shown"),

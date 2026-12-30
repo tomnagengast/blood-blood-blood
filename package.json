@@ -191,6 +191,12 @@
         "enablement": "isWorkspaceTrusted"
       },
       {
+        "command": "vscode-blood.updates",
+        "title": "Check for Compiler Updates",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
         "command": "vscode-blood.status",
         "title": "Show Project Status",
         "category": "Blood",

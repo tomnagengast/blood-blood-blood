@@ -5,6 +5,12 @@ pub fn supported(version: str) -> bool {
     v.cmp_precedence(semver.Version.new(0, 0, 28)) != .Less
 }
 
+pub fn previous_release(source: str, target: str) -> bool {
+    let before = semver.Version.parse(source) ?? return false
+    let after = semver.Version.parse(target) ?? return false
+    !before.is_prerelease() && !before.has_build() && before.cmp_precedence(after) == .Less
+}
+
 pub fn version(output: str) -> str {
     let parts = output.trim().split(" ")
     if parts.len() >= 2 && parts[0] == "blood" { return parts[1].clone() }

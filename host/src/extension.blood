@@ -81,6 +81,13 @@ priv fn dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
             s.none()
         },
         "tool" => tool(s, a[0], a[1]),
+        "updates" => {
+            if a[1].text() == "Upgrade Guide" { return query_local(s, a[0], "guide", s.strings(["guide", "upgrading"])) }
+            if a[1].text() == "Release Notes" {
+                return s.code().get("env").call("openExternal", [s.uri(s.s("https://github.com/anomalyco/blood/releases"))])
+            }
+            s.none()
+        },
         "pickedFolder" => picked_folder(s, a[0], a[1]),
         "execute" => execute(s, a[0].text(), a[1]),
         "cli" => a[2].call("resolve", [cli_result(s, a)]),

@@ -6,7 +6,7 @@ priv fn register_tools(s: V) needs { Node } {
     s.keep(s.code().get("tasks").call("registerTaskProvider", [s.s("blood"), provider]))
     let commands = project_verbs()
     for verb in ["callers", "dependencies", "syntax", "packages", "guide", "toolchains", "status",
-        "rewrite", "debug", "testImpact", "benchCompare"] {
+        "rewrite", "debug", "testImpact", "benchCompare", "updates"] {
         commands.push(verb.clone())
     }
     for verb in commands {
@@ -41,6 +41,9 @@ priv fn picked_folder(s: V, verb: V, folder: V) -> V needs { Node } {
     if !folder.exists() || !enabled(s) { return s.none() }
     let p = start_folder(s, folder)
     if !p.exists() { return s.error("This command needs a folder on the workspace host.") }
+    if verb.text() == "rewrite" || verb.text() == "updates" {
+        return query_local(s, p, verb.text(), s.strings(["--version"]))
+    }
     p.get("ready").get("promise").call("then", [s.bind("execute", [verb])])
 }
 
@@ -49,7 +52,6 @@ priv fn execute(s: V, verb: str, p: V) -> V needs { Node } {
     let editor = s.window().get("activeTextEditor")
     let doc = editor.get("document")
     match verb {
-        "rewrite" => rewrite_start(s, p),
         "testImpact" => test_impact(s, p, doc),
         "debug" => debug_start(s, p),
         "callers" => direct_callers(s, p, editor),
@@ -77,12 +79,22 @@ priv fn query_cli(s: V, p: V, action: str, args: V) -> V needs { Node } {
     run_cli(s, p, action, s.promise().with("args", args))
 }
 
+// A project pin can select the old compiler or a version that is no longer installed.
+priv fn local_toolchain(s: V) -> V needs { Node } {
+    let env = s.global().get("process").get("env")
+    s.global().get("Object").call("assign", [s.obj(), env]).with("BLOOD_TOOLCHAIN", s.s("local"))
+}
+
+priv fn query_local(s: V, p: V, action: str, args: V) -> V needs { Node } {
+    run_cli(s, p, action, s.promise().with("args", args).with("env", local_toolchain(s)))
+}
+
 priv fn run_cli(s: V, p: V, action: str, job: V) -> V needs { Node } {
     if p.get("disposed").flag() { return s.none() }
     let args = job.get("args")
     args.push(s.s("--json"))
     let options = s.obj().with("cwd", p.get("cwd")).with("maxBuffer", s.n(32 * 1024 * 1024))
-        .with("windowsHide", s.b(true))
+        .with("windowsHide", s.b(true)).with("env", job.get("env"))
     if action != "addPackage" && action != "pin" && action != "benchmark" { options.set("timeout", s.n(20000)) }
     let reply = s.bind("cli", [p, s.s(action), job])
     let child = s.builtin("child_process").call("execFile", [p.get("compiler"), args, options, reply])
@@ -97,6 +109,12 @@ priv fn cli_result(s: V, a: [V]) -> V needs { Node } {
     let _ = a[2].get("cancel").call("dispose", [])
     if p.get("disposed").flag() || a[2].get("token").get("isCancellationRequested").flag() { return s.none() }
     let report = s.parse(a[4].text())
+    if a[1].text() == "checkUpdates" && report.get("verb").text() == "update" {
+        let output = report.get("output").text().trim()
+        if report.get("code").number() > 1 { return s.error(output) }
+        return s.window().call("showInformationMessage", [s.s(output), s.s("Upgrade Guide"), s.s("Release Notes")])
+            .call("then", [s.bind("updates", [p])])
+    }
     if a[1].text() == "benchmark" && report.get("baseline").exists() {
         return bench_show(s, p, a[2], report)
     }
@@ -107,6 +125,12 @@ priv fn cli_result(s: V, a: [V]) -> V needs { Node } {
         return s.error("The compiler returned no report.")
     }
     match a[1].text() {
+        "rewrite" | "updates" => {
+            let version = report.get("version")
+            if !bloodcode.supported(version.text()) { return s.error("Install Blood 0.0.28 or newer on this workspace host.") }
+            if a[1].text() == "rewrite" { return rewrite_start(s, p, version) }
+            query_local(s, p, "checkUpdates", s.strings(["update", "--check"]))
+        },
         "callers" => show_callers(s, p, report),
         "guide" => show_guide(s, p, a[2].get("args").at(1).text(), report.get("text").text()),
         "toolchains" => toolchains(s, p, report.get("output").text()),
