@@ -47,7 +47,7 @@ priv fn start_folder(s: V, folder: V) -> V needs { Node } {
     let uri = folder.get("uri")
     if uri.get("scheme").text() != "file" { return s.none() }
     let current = s.get("projects").call("get", [uri.uri_key()])
-    if current.exists() { return current }
+    if current.exists() && !current.get("disposed").flag() { return current }
     let cwd = uri.get("fsPath")
     let p = s.obj().with("folder", folder).with("cwd", cwd).with("compiler", compiler_path(s))
         .with("opened", s.map()).with("ready", s.promise()).with("manifest", s.b(manifest(s, cwd)))
@@ -83,17 +83,33 @@ priv fn compiler_ready(s: V, p: V, error: V, output: V) -> V needs { Node } {
     p.get("ready").call("resolve", [p])
 }
 
+priv fn stop_project(s: V, p: V) needs { Node } {
+    p.set("disposed", s.b(true))
+    let _ = p.get("ready").call("resolve", [s.none()])
+    let _ = p.get("probe").call("kill", [])
+    close_services(s, p)
+    let _ = p.get("status").call("dispose", [])
+}
+
+priv fn restart_project(s: V, p: V) -> V needs { Node } {
+    if p.get("disposed").flag() || !enabled(s) { return s.none() }
+    let folder = p.get("folder")
+    stop_project(s, p)
+    let _ = start_folder(s, folder)
+    let docs = p.get("opened").values()
+    for i in 0..docs.count() {
+        let doc = docs.at(i)
+        let _ = s.get("diagnostics").call("delete", [doc.get("uri")])
+        let _ = document_event(s, "open", doc)
+    }
+    refresh_ai(s)
+    s.none()
+}
+
 priv fn stop(s: V) -> V needs { Node } {
     if !s.get("projects").exists() { return s.none() }
     let projects = s.get("projects").values()
-    for i in 0..projects.count() {
-        let p = projects.at(i)
-        p.set("disposed", s.b(true))
-        let _ = p.get("ready").call("resolve", [s.none()])
-        let _ = p.get("probe").call("kill", [])
-        close_services(s, p)
-        let _ = p.get("status").call("dispose", [])
-    }
+    for i in 0..projects.count() { stop_project(s, projects.at(i)) }
     let _ = s.get("projects").call("clear", [])
     let _ = s.get("diagnostics").call("clear", [])
     s.none()

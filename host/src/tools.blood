@@ -134,11 +134,11 @@ priv fn cli_result(s: V, a: [V]) -> V needs { Node } {
         "callers" => show_callers(s, p, report),
         "guide" => show_guide(s, p, a[2].get("args").at(1).text(), report.get("text").text()),
         "toolchains" => toolchains(s, p, report.get("output").text()),
-        "pin" => restart(s),
+        "pin" => restart_project(s, p),
         "addPackage" => {
             let name = report.get("dep").text()
             let _ = s.window().call("showInformationMessage", [s.s("Added $name to ${p.get("folder").get("name").text()}.")])
-            restart(s)
+            restart_project(s, p)
         },
         "previewPackage" => package_preview(s, p, report, a[2].get("args")),
         _ => pick_catalog(s, p, a[1].text(), report),

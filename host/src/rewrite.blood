@@ -172,7 +172,7 @@ priv fn rewrite_result(s: V, job: V, a: [V]) -> V needs { Node } {
     let _ = s.window().call("showInformationMessage", [s.s(msg)])
     if phase == "apply" && count > 0 {
         let folder = job.get("project").get("folder")
-        if job.get("from").exists() { let _ = restart(s) }
+        if job.get("from").exists() { let _ = restart_project(s, job.get("project")) }
         let _ = picked_folder(s, s.s("check"), folder)
     }
     rewrite_done(s, job)
