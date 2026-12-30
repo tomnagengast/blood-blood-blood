@@ -1,7 +1,7 @@
 namespace bloodai
 
 test "a cycle and a caller with special path characters survive diagram export" {
-    let report = r#"{"deps_total":3,"skipped":0,"deps":[
+    let report = r#"{"hotspots":[],"deps_total":3,"skipped":0,"deps":[
         {"from":"src/a","to":"src/b","count":2},
         {"from":"src/b","to":"src/a","count":4},
         {"from":"src/app\"]\n🩸","to":"src/b","count":3}
@@ -9,5 +9,15 @@ test "a cycle and a caller with special path characters survive diagram export" 
     let markdown = dependency_diagram(report)
     assert markdown.contains("**Cycle group 1** `src/b` `src/a`")
     assert markdown.contains("m2 -->|3| m1")
+    assert markdown.contains("| `src/a` | 1 | 2 | `src/b`, `src/app___🩸` |")
     assert dependency_page(report, false).contains(">src/app___🩸</text>")
+}
+
+test "a function in one module still reports its callers and complexity" {
+    let report = r#"{"deps_total":0,"skipped":0,"deps":[],"hotspots":[
+        {"metric":"cc","defs":[
+            {"name":"orders.rate","file":"src/price.🩸","kind":"fn","callers":1,"cc":3}
+        ]}
+    ]}"#
+    assert dependency_diagram(report).contains("| `orders.rate` `src/price.🩸` | 1 | 3 |")
 }

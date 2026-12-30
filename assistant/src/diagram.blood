@@ -8,7 +8,23 @@ priv struct Dependency {
 }
 
 @derive(std.Json)
+priv struct Hotspot {
+    name: str
+    file: str
+    kind: str
+    callers: u64
+    cc: u64
+}
+
+@derive(std.Json)
+priv struct Ranking {
+    metric: str
+    defs: Vec<Hotspot>
+}
+
+@derive(std.Json)
 priv struct Dependencies {
+    hotspots: Vec<Ranking>
     deps: Vec<Dependency>
     deps_total: u64
     skipped: u64
@@ -17,6 +33,7 @@ priv struct Dependencies {
 priv struct Diagram {
     summary: str
     source: str
+    details: str
 }
 
 // Compiler module names can contain arbitrary path characters. Only emit data in quoted labels.
@@ -45,6 +62,62 @@ priv fn node(
     id
 }
 
+priv fn project_path(path: str) -> bool {
+    !path.starts_with("/") && !path.starts_with(".blood/") && !path.starts_with(".build/")
+}
+
+priv fn function_hotspots(groups: [Ranking]) -> str {
+    let rows = ""
+    let seen = Set.new<str>()
+    for group in groups {
+        if group.metric != "callers" && group.metric != "cc" { continue }
+        let count = 0u64
+        for item in group.defs {
+            if item.kind != "fn" || !project_path(item.file) { continue }
+            if group.metric == "callers" && item.callers == 0 { break }
+            if seen.insert(item.name.clone()) {
+                rows.push("| `${module_label(item.name)}` `${module_label(item.file)}` | ${item.callers} | ${item.cc} |\n")
+            }
+            count += 1
+            if count == 5 { break }
+        }
+    }
+    if rows.is_empty() { return "" }
+    let heading = "## Function hotspots\n\nProject functions with the most callers or highest cyclomatic complexity.\n\n"
+    "${heading}| Function and file | Callers | Complexity |\n| --- | ---: | ---: |\n$rows"
+}
+
+// In the reversed graph, a breadth-first search visits each dependent once, even through cycles.
+priv fn module_impact(g: graph.DiGraph<(), u64>, names: [str]) -> str fails { graph.Error } {
+    let ranked = Vec.new<(u64, u64)>()
+    for i in 0..names.len() {
+        if !project_path(names[i]) { continue }
+        let id = graph.NodeId.new(i)?
+        if g.out_degree(id)? == 0 { continue }
+        let total = g.bfs_tree(id)?.reached_count() - 1
+        if total > 0 { ranked.push((total, i)) }
+    }
+    if ranked.is_empty() { return "" }
+    ranked.sort_by { a, b => b.0.cmp(a.0) }
+    let text = "## Module impact\n\nTotal counts distinct direct and indirect dependents in the reported graph.\n\n"
+    text.push("| Changed module | Direct | Total | Dependents |\n| --- | ---: | ---: | --- |\n")
+    for i in 0..std.num.min(5, ranked.len()) {
+        let (total, index) = ranked[i]
+        let id = graph.NodeId.new(index)?
+        let affected = g.bfs(id)?
+        let direct = 0u64
+        let labels = Vec.new<str>()
+        for target in affected {
+            if target.index() == index { continue }
+            if g.contains_edge(id, target) { direct += 1 }
+            if labels.len() < 3 { labels.push("`${module_label(names[target.index()])}`") }
+        }
+        if total > 3 { labels.push("and ${total - 3} more") }
+        text.push("| `${module_label(names[index])}` | $direct | $total | ${std.text.join(labels, ", ")} |\n")
+    }
+    "${text}\n"
+}
+
 priv fn draw(data: Dependencies) -> Diagram fails { graph.Error } {
     let g = graph.DiGraph.new<(), u64>()
     let ids = Map.new<str, graph.NodeId>()
@@ -62,12 +135,11 @@ priv fn draw(data: Dependencies) -> Diagram fails { graph.Error } {
         }
     }
 
-    let summary = "${g.node_count()} linked modules · ${g.edge_count()} of ${data.deps_total} dependencies"
+    let summary = if shown == 0 { "No dependencies between modules" }
+        else { "${g.node_count()} linked modules · ${g.edge_count()} of ${data.deps_total} dependencies" }
     if data.skipped > 0 { summary.push(" · ${data.skipped} skipped by Blood") }
-    if shown == 0 {
-        summary.push("\n\nBlood found no dependencies between modules.")
-        return Diagram { summary, source: "" }
-    }
+    let hotspots = function_hotspots(data.hotspots)
+    if shown == 0 { return Diagram { summary, source: "", details: hotspots } }
     summary.push("\n\nArrows point from each module to the module it uses. Labels count references.")
     if shown < data.deps_total { summary.push(" Showing the first $shown dependencies.") }
 
@@ -92,21 +164,30 @@ priv fn draw(data: Dependencies) -> Diagram fails { graph.Error } {
         if cycles <= 8 && group.len() > 12 { summary.push(" and ${group.len() - 12} more.") }
     }
     if cycles > 8 { summary.push("\n\n${cycles - 8} more cycle groups.") }
-    Diagram { summary, source }
+    g.reverse()
+    let details = module_impact(g, names)?
+    details.push(hotspots)
+    Diagram { summary, source, details }
 }
 
 priv fn diagram(report: str) -> Diagram {
     let data = std.json.decode<Dependencies>(report) ?? return Diagram {
-        summary: "Blood did not return a valid module dependency report.", source: "",
+        summary: "Blood did not return a valid module dependency report.", source: "", details: "",
     }
-    draw(data) ?? Diagram { summary: "The dependency graph exceeds Blood's capacity.", source: "" }
+    draw(data) ?? Diagram { summary: "The dependency graph exceeds Blood's capacity.", source: "", details: "" }
 }
 
-/// Return Markdown with a Mermaid diagram from `blood map --deps --json --limit 1000`.
+pub fn dependency_report(compiler: str) -> str needs { std.sys.Process } fails { QueryError } {
+    run(compiler, ["map", "--deps", "--hotspots", "--limit", "1000"], .Json)?
+}
+
+/// The editor and MCP share the same analysis of the saved workspace.
 pub fn dependency_diagram(report: str) -> str {
     let chart = diagram(report)
-    if chart.source.is_empty() { return chart.summary }
-    "${chart.summary}\n\n```mermaid\n${chart.source}```\n"
+    let text = chart.summary
+    if !chart.details.is_empty() { text.push("\n\n${chart.details.trim()}") }
+    if !chart.source.is_empty() { text.push("\n\n```mermaid\n${chart.source}```\n") }
+    text
 }
 
 /// The editor panel has no scripts, external links or resource paths.
@@ -127,15 +208,22 @@ pub fn dependency_page(report: str, light: bool) -> str {
         body.push(html.escape_text(chart.source))
         body.push("</pre></details>")
     }
+    body.push(md.to_html(chart.details))
     let page = r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
 <title>Blood dependencies</title>
 <style>
-body { font: var(--vscode-font-size) var(--vscode-font-family); color: var(--vscode-foreground); padding: 24px; }
+body { font: var(--vscode-font-size) var(--vscode-font-family); color: var(--vscode-foreground); margin: 0; padding: clamp(10px, 3vw, 24px); }
 main { max-width: 1400px; margin-inline: auto; }
 h1 { font-size: 1.6em; margin-top: 0; font-weight: 600; }
-p { line-height: 1.6; max-width: 80ch; }
+h2 { font-size: 1.25em; margin: 24px 0 6px; font-weight: 600; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 7px clamp(4px, 1.4vw, 10px); text-align: left; border-bottom: 1px solid var(--vscode-panel-border, #8885); }
+td { overflow-wrap: anywhere; }
+td:first-child code + code { display: block; margin-top: 3px; color: var(--vscode-descriptionForeground); }
+tr:hover { background: var(--vscode-list-hoverBackground); }
+p { line-height: 1.6; max-width: 80ch; overflow-wrap: anywhere; }
 p:first-of-type { color: var(--vscode-descriptionForeground); }
 figure, pre { border: 1px solid var(--vscode-panel-border, #8885); border-radius: 8px; overflow: auto; margin: 12px 0 20px; padding: 16px; }
 svg { display: block; margin: auto; }

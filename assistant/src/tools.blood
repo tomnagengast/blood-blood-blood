@@ -23,7 +23,7 @@ priv fn tools() -> Vec<mcp.Tool> fails { mcp.Error } {
         tool("blood_callers", "Trace direct and transitive callers and tests, with files, lines and depth.", SYMBOL)?,
         tool("blood_tests", "List workspace tests or tests reaching a symbol, with selection reasons. Never runs test code.", TESTS)?,
         tool("blood_diagnostics", "Check the saved workspace offline and show lint findings if type checking passes.", NO_ARGS)?,
-        tool("blood_dependencies", "Map module dependencies and cycle groups as Markdown and a Mermaid flowchart.", NO_ARGS)?,
+        tool("blood_dependencies", "Map module dependencies, cycles, change impact and function hotspots by callers and cyclomatic complexity.", NO_ARGS)?,
     ]
 }
 
@@ -64,7 +64,7 @@ priv fn invoke(compiler: str, call: mcp.Tool.Call) -> str needs { std.sys.Proces
         "blood_diagnostics" | "blood_dependencies" => {
             if call.arguments_raw != "{}" { fail QueryError { message: "This tool takes no arguments." } }
             if call.name == "blood_diagnostics" { diagnostics(compiler)? } else {
-                dependency_diagram(run(compiler, ["map", "--deps", "--limit", "1000"], .Json)?)
+                dependency_diagram(dependency_report(compiler)?)
             }
         }
         _ => fail QueryError { message: "Unknown Blood tool." },

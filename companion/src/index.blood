@@ -97,12 +97,6 @@ priv fn query(mut e: Editor, method: str, params: str) -> str needs { std.sys.Pr
 }
 
 priv fn diagram(compiler: str, light: bool) -> str needs { std.sys.Process } {
-    let cmd = std.sys.command(compiler)
-    cmd.args = ["map", "--deps", "--json", "--limit", "1000", "--frozen"]
-    cmd.timeout_ns = 20_000_000_000
-    let result = std.sys.run_bytes(cmd, 16 * 1024 * 1024) ?? return "null"
-    if result.status is .Code(0) && !result.truncated {
-        return std.json.encode(bloodai.dependency_page(std.text.from_utf8_lossy(result.stdout), light))
-    }
-    "null"
+    let report = bloodai.dependency_report(compiler) ?? return "null"
+    std.json.encode(bloodai.dependency_page(report, light))
 }
