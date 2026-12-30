@@ -22,6 +22,51 @@ priv fn bind_pattern(mut d: Document, from: u64, to: u64, start: u64, end: u64) 
     }
 }
 
+priv fn field_owner(s: Source, nodes: [bloodtree.Node], constructor: u64) -> FieldOwner {
+    let head = s.at_byte(nodes[constructor].start)
+    if s.name(head) { return .Named(head) }
+    if s.word(head) != "." || s.word(head + 1) != "{" { return .Unknown }
+
+    let child = constructor
+    let returning = false
+    while nodes[child].parent is .Some(parent) {
+        let p = nodes[parent]
+        let start = s.at_byte(p.start)
+        match p.kind {
+            "return_expr" => returning = true,
+            "fn_item" | "const_item" => {
+                for i in start..head {
+                    if s.word(i) == "fn" || s.word(i) == "const" { return .Typed(s.path_tail(i + 1)) }
+                }
+                return .Unknown
+            },
+            "closure_expr" | "call_block_expr" => return .Unknown,
+            _ if returning => (),
+            "let_statement" if nodes[child].field == "value" => return .Typed(start + 1),
+            "field_initializer" => return .Typed(start),
+            "argument" => return if s.word(start + 1) == ":" { .Typed(start) } else { .Argument(start) },
+            "assignment_expr" if nodes[child].field == "right" => {
+                let end = s.path_tail(start)
+                if s.word(end + 1) == "=" { return .Typed(end) }
+                return .Unknown
+            },
+            "statement" => {
+                let next = s.at_byte(p.end)
+                while next < s.len() && s.tokens[next].tone == .Comment { next += 1 }
+                if s.word(next) != "}" { return .Unknown }
+            },
+            "block" | "primary" => (),
+            "tuple_expr" if arguments(s, start, s.end(start)).len() == 1 => (),
+            "if_expr" if nodes[child].field != "condition" => (),
+            "match_expr" if nodes[child].kind == "match_arm" => (),
+            "match_arm" if nodes[child].field == "value" => (),
+            _ => return .Unknown,
+        }
+        child = parent
+    }
+    .Unknown
+}
+
 priv fn apply_scopes(mut d: Document, nodes: [bloodtree.Node]) {
     for n in nodes {
         if n.field != "pattern" && n.field != "name" && n.field != "right" { continue }
@@ -45,9 +90,7 @@ priv fn apply_scopes(mut d: Document, nodes: [bloodtree.Node]) {
             },
             "field_initializer" => {
                 let .Some(owner) = p.parent else { continue }
-                let head = d.s.at_byte(nodes[owner].start)
-                let ty = if d.s.name(head) { d.s.path(head, d.s.path_tail(head)) } else { "" }
-                d.initializers.insert(from, move ty)
+                d.initializers.insert(from, field_owner(d.s, nodes, owner))
             },
             "binary_expr" => {
                 if n.field != "right" || d.s.word(from - 1) != "is" { continue }

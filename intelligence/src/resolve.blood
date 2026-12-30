@@ -96,16 +96,43 @@ priv fn member(idx: Index, d: Document, ty: str, name: str) -> Option<Target> {
     .None
 }
 
-priv fn argument_label(idx: Index, d: Document, open: u64, name: str, depth: u64) -> Option<Target> {
+priv fn argument_parameter(idx: Index, d: Document, start: u64, depth: u64) -> Option<Target> {
+    let open = d.s.tokens[start].parent
     let callee = d.s.callee(open)
     if callee == 0 || d.defs.contains(callee) { return .None }
     let .Some(t) = resolve(idx, d, callee, depth + 1) else { return .None }
     let .Some(owner) = idx.docs.get_view(t.key) else { return .None }
-    // Blood call labels initialize fields of the trailing struct argument.
     let args = owner.s.labels(owner.s.skip_angles(t.at + 1))
     if args.is_empty() { return .None }
-    let ty = nominal(owner.s.annotation(args[args.len() - 1] + 1))
-    member(idx, owner, ty, name)
+    // Blood call labels initialize fields of the trailing struct argument.
+    let n = args.len() - 1
+    if d.s.word(start + 1) != ":" {
+        n = arguments(d.s, open, start).len() - 1
+        if instance(idx, d, callee - 1) { n += 1 }
+    }
+    if n >= args.len() { return .None }
+    .Some(Target { key: t.key.clone(), at: args[n] })
+}
+
+priv fn struct_field(idx: Index, d: Document, ty: str, name: str) -> Option<Target> {
+    let .Some(record) = global(idx, d.ns, ty) else { return .None }
+    let .Some(decl) = entry(idx, record) else { return .None }
+    if decl.kind != .Struct { return .None }
+    let .Some(t) = exact(idx, qualified(decl.path, name)) else { return .None }
+    if entry(idx, t) is .Some(field) && field.kind == .Property { return .Some(move t) }
+    .None
+}
+
+priv fn initialized_field(idx: Index, d: Document, owner: FieldOwner, name: str, depth: u64) -> Option<Target> {
+    let target = match owner {
+        .Named(head) => return struct_field(idx, d, d.s.path(head, d.s.path_tail(head)), name),
+        .Typed(at) => resolve(idx, d, at, depth + 1),
+        .Argument(start) => argument_parameter(idx, d, start, depth),
+        .Unknown => return .None,
+    }
+    let .Some(t) = target else { return .None }
+    let .Some(source) = idx.docs.get_view(t.key) else { return .None }
+    struct_field(idx, source, nominal(type_of(idx, t, depth + 1)), name)
 }
 
 priv fn resolve(idx: Index, d: Document, at: u64, depth: u64) -> Option<Target> {
@@ -121,10 +148,10 @@ priv fn resolve(idx: Index, d: Document, at: u64, depth: u64) -> Option<Target> 
     }
     let parent = d.s.tokens[at].parent
     if d.s.word(at + 1) == ":" && d.s.word(parent) == "(" {
-        return argument_label(idx, d, parent, word, depth)
+        return initialized_field(idx, d, .Argument(at), word, depth)
     }
-    if d.s.word(at + 1) == ":" && d.initializers.get_view(at) is .Some(ty) {
-        return member(idx, d, ty, word)
+    if d.s.word(at + 1) == ":" && d.initializers.lookup(at) is .Some(owner) {
+        return initialized_field(idx, d, owner, word, depth)
     }
     if local(d, word, at) is .Some(t) { return .Some(move t) }
     global(idx, d.ns, word)

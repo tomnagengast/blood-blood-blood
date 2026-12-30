@@ -25,8 +25,15 @@ pub fn say(n: i64, other: Option<i64>) -> str {
     let row = Row { n }
     if other is .Some(n) { return "$n" }
     "n = $n (row ${row.n})"
-}"#)
+}
+pub fn make(n: i64) -> Row { .{ n } }
+pub struct Cell { pub n: i64 }
+pub fn cell(n: i64) -> Cell { .{ n } }"#)
     let request = r#"{"textDocument":{"uri":"file:///main.blood"},"position":{"line":5,"character":10},"newName":"count"}"#
     let result = handle(idx, "textDocument/rename", request)
     assert result == r#"{"changes":{"file:///main.blood":[{"range":{"start":{"line":2,"character":11},"end":{"line":2,"character":12}},"newText":"count"},{"range":{"start":{"line":3,"character":20},"end":{"line":3,"character":21}},"newText":"n: count"},{"range":{"start":{"line":5,"character":10},"end":{"line":5,"character":11}},"newText":"count"}]}}"#
+
+    let field = r#"{"textDocument":{"uri":"file:///main.blood"},"position":{"line":1,"character":21},"newName":"count"}"#
+    let edits = handle(idx, "textDocument/rename", field)
+    assert edits == r#"{"changes":{"file:///main.blood":[{"range":{"start":{"line":1,"character":21},"end":{"line":1,"character":22}},"newText":"count"},{"range":{"start":{"line":3,"character":20},"end":{"line":3,"character":21}},"newText":"count: n"},{"range":{"start":{"line":5,"character":23},"end":{"line":5,"character":24}},"newText":"count"},{"range":{"start":{"line":7,"character":32},"end":{"line":7,"character":33}},"newText":"count: n"}]}}"#
 }

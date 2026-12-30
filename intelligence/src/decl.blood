@@ -57,11 +57,20 @@ priv struct Implementation {
     concrete: u64,
 }
 
+// Keep token positions so an edit in another file can change the expected type.
+@derive(Copy)
+priv enum FieldOwner {
+    Named { head: u64 },
+    Typed { at: u64 },
+    Argument { start: u64 },
+    Unknown,
+}
+
 priv struct Document {
     impls: Vec<Implementation> = [],
     uri: str,
     path: str,
-    initializers: Map<u64, str> = Map.new(),
+    initializers: Map<u64, FieldOwner> = Map.new(),
     s: Source,
     ns: str,
     defs: Map<u64, Entry>,

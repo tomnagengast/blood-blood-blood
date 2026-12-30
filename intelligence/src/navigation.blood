@@ -68,8 +68,8 @@ priv fn occurrences(idx: Index, doc: Document, t: Target, name: str) -> Vec<u64>
         if resolve(idx, doc, i, 0) is .Some(hit) {
             if hit == t { found.push(i); continue }
         }
-        if shorthand(doc, i) && doc.initializers.get_view(i) is .Some(ty) {
-            if member(idx, doc, ty, name) is .Some(field) && field == t { found.push(i) }
+        if shorthand(doc, i) && doc.initializers.lookup(i) is .Some(owner) {
+            if initialized_field(idx, doc, owner, name, 0) is .Some(field) && field == t { found.push(i) }
         }
     }
     found
