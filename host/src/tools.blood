@@ -118,6 +118,9 @@ priv fn cli_result(s: V, a: [V]) -> V needs { Node } {
     if a[1].text() == "benchmark" && report.get("baseline").exists() {
         return bench_show(s, p, a[2], report)
     }
+    if a[1].text() == "previewPackage" && report.get("code").text() == "authority_required" && report.get("required").count() > 0 {
+        return package_permissions(s, p, a[2].get("args").at(2).text(), report.get("required"))
+    }
     if !report.exists() || report.get("ok").same(s.b(false)) {
         for text in [report.get("message"), report.get("error"), a[5], a[3].get("message")] {
             if text.text().trim() != "" { return s.error(text.text().trim()) }

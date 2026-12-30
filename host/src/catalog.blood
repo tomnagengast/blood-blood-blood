@@ -103,6 +103,32 @@ priv fn package_choice(s: V, p: V, args: V, choice: V) -> V needs { Node } {
     query_cli(s, p, "previewPackage", args)
 }
 
+priv fn package_permissions(s: V, p: V, name: str, required: V) -> V needs { Node } {
+    let text = "# Permissions for `$name`\n\nBlood stopped the preview without changing any files. Review each request before granting access.\n"
+    for i in 0..required.count() {
+        let row = required.at(i)
+        let direct = row.get("direct").flag()
+        let path = if direct { row.get("name").text() } else { row.get("via").call("join", [s.s(" → ")]).text() }
+        text.push("\n## `$path`\n\n")
+        if direct {
+            text.push("This direct dependency needs permission in `package.blood`.\n")
+        } else {
+            text.push("This dependency needs a grant in `workspace.blood`, or in `package.blood` for a standalone package.\n")
+        }
+        let caps = row.get("caps").call("join", [s.s(", ")]).text()
+        let callbacks = row.get("allow_callbacks").call("join", [s.s("`, `")]).text()
+        text.push("\n")
+        if !caps.is_empty() { text.push("- Capabilities requested · $caps\n") }
+        if row.get("allow_ffi").flag() { text.push("- Foreign function access (FFI)\n") }
+        if !callbacks.is_empty() { text.push("- Callbacks · `$callbacks`\n") }
+        let snippet = row.get("snippet").text()
+        if !snippet.is_empty() { text.push("\n~~~~blood\n$snippet\n~~~~\n") }
+        let flags = row.get("cli_flags").text()
+        if !flags.is_empty() { text.push("\nEquivalent flags for `blood pkg add $name`\n\n~~~~text\n$flags\n~~~~\n") }
+    }
+    report_document(s, p, "Permissions · $name", s.s(text))
+}
+
 priv fn package_preview(s: V, p: V, report: V, args: V) -> V needs { Node } {
     let name = report.get("dep").text()
     if !report.get("changed").flag() { return s.window().call("showInformationMessage", [s.s("$name is already installed.")]) }
