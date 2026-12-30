@@ -3,6 +3,8 @@
 !README.md
 !CHANGELOG.md
 !preview.css
+!docs/walkthrough/*.png
+!docs/walkthrough/chat.md
 !icons/*.svg
 !icons/*.png
 !snippets/*.json

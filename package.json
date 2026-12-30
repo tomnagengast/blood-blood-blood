@@ -23,6 +23,62 @@
     "onDebugResolve:blood"
   ],
   "contributes": {
+    "walkthroughs": [
+      {
+        "id": "blood.start",
+        "title": "Get started with Blood",
+        "description": "Trace a call from main.blood into tempo.🩸, run three tests and debug a tap counter.",
+        "steps": [
+          {
+            "id": "blood.project",
+            "title": "Open a Blood project",
+            "description": "Install [Blood 0.0.28 or newer](https://github.com/anomalyco/blood/releases) on the workspace host. Open a folder with package.blood or workspace.blood, or copy the Tap Tempo sample into a new tempo folder.\n[Open Tap Tempo Sample](command:vscode-blood.sample)\n[Create a Project](command:vscode-blood.new)",
+            "media": {
+              "image": "docs/walkthrough/project.png",
+              "altText": "The Blood sidebar shows the compiler, diagnostics, project tasks and dependencies."
+            },
+            "completionEvents": ["onContext:vscode-blood.hasProjects", "onCommand:vscode-blood.sample", "onCommand:vscode-blood.new"]
+          },
+          {
+            "id": "blood.definition",
+            "title": "Follow a function call",
+            "description": "In the sample, open src/main.blood and hover over bpm to see its signature. Press F12 to jump to its definition in src/tempo.🩸. Run the project to print 120 BPM.\n[Run Project](command:vscode-blood.run)",
+            "media": {
+              "image": "docs/walkthrough/hover.png",
+              "altText": "Hovering over bpm shows the taps and seconds parameters and the return type."
+            },
+            "completionEvents": ["onCommand:editor.action.revealDefinition", "onCommand:vscode-blood.run"]
+          },
+          {
+            "id": "blood.tests",
+            "title": "Run the tests",
+            "description": "Open Testing and choose Run All Tests. Tap Tempo checks a steady beat, a fractional rate and a zero-length interval. Use the gutter to rerun an individual test.\n[Open Testing](command:workbench.view.extension.test)",
+            "media": {
+              "image": "docs/walkthrough/tests.png",
+              "altText": "All three tests pass in the Testing view and the editor gutter."
+            },
+            "completionEvents": ["onCommand:testing.runAll", "onCommand:workbench.view.extension.test"]
+          },
+          {
+            "id": "blood.debug",
+            "title": "Inspect a beat in the debugger",
+            "description": "With lldb-dap or CodeLLDB installed, set a breakpoint on line 6 of src/tempo.🩸. Press F5. Look in Locals for 16 taps over 8 seconds.\n[Debug Project](command:vscode-blood.debug)",
+            "media": {
+              "image": "docs/walkthrough/debug.png",
+              "altText": "LLDB pauses inside bpm with taps set to 16 and seconds set to 8."
+            },
+            "completionEvents": ["onCommand:vscode-blood.debug", "onCommand:workbench.action.debug.start"]
+          },
+          {
+            "id": "blood.ai",
+            "title": "Choose whether to use Blood tools in chat",
+            "description": "AI tools are off by default. In a trusted workspace you can let an MCP client query the compiler. Your client may share paths, code and diagnostics with its model provider.\n[Manage AI Tools for This Workspace](command:vscode-blood.ai)",
+            "media": { "markdown": "docs/walkthrough/chat.md" },
+            "completionEvents": ["onStepSelected"]
+          }
+        ]
+      }
+    ],
     "markdown.markdownItPlugins": true,
     "markdown.previewStyles": [
       "./preview.css"
