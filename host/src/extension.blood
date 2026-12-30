@@ -40,6 +40,7 @@ priv fn dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
     if action.starts_with("new.") { return new_project_dispatch(s, action, a) }
     if action.starts_with("test.") { return test_dispatch(s, action, a) }
     if action.starts_with("task.") { return task_dispatch(s, action, a) }
+    if action.starts_with("bench.") { return bench_dispatch(s, action, a) }
     if action.starts_with("rewrite.") { return rewrite_dispatch(s, action, a) }
     if action.starts_with("debug.") { return debug_dispatch(s, action, a) }
     match action {

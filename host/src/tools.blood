@@ -6,7 +6,7 @@ priv fn register_tools(s: V) needs { Node } {
     s.keep(s.code().get("tasks").call("registerTaskProvider", [s.s("blood"), provider]))
     let commands = project_verbs()
     for verb in ["callers", "dependencies", "syntax", "packages", "guide", "toolchains", "status",
-        "rewrite", "debug", "testImpact"] {
+        "rewrite", "debug", "testImpact", "benchCompare"] {
         commands.push(verb.clone())
     }
     for verb in commands {
@@ -65,26 +65,38 @@ priv fn execute(s: V, verb: str, p: V) -> V needs { Node } {
         "guide" => query_cli(s, p, "topics", s.strings(["guide", "list"])),
         "toolchains" => query_cli(s, p, "toolchains", s.strings(["toolchain", "list"])),
         "status" => status(s, p),
+        "benchCompare" => bench_pick(s, p),
         _ => run_task(s, p, verb),
     }
 }
 
 priv fn query_cli(s: V, p: V, action: str, args: V) -> V needs { Node } {
+    run_cli(s, p, action, s.promise().with("args", args))
+}
+
+priv fn run_cli(s: V, p: V, action: str, job: V) -> V needs { Node } {
     if p.get("disposed").flag() { return s.none() }
+    let args = job.get("args")
     args.push(s.s("--json"))
-    let job = s.promise().with("args", args)
     let options = s.obj().with("cwd", p.get("cwd")).with("maxBuffer", s.n(32 * 1024 * 1024))
         .with("windowsHide", s.b(true))
-    if action != "addPackage" && action != "pin" { options.set("timeout", s.n(20000)) }
+    if action != "addPackage" && action != "pin" && action != "benchmark" { options.set("timeout", s.n(20000)) }
     let reply = s.bind("cli", [p, s.s(action), job])
-    let _ = s.builtin("child_process").call("execFile", [p.get("compiler"), args, options, reply])
+    let child = s.builtin("child_process").call("execFile", [p.get("compiler"), args, options, reply])
+    if job.get("token").exists() {
+        job.set("cancel", job.get("token").call("onCancellationRequested", [child.get("kill").call("bind", [child])]))
+    }
     job.get("promise")
 }
 
 priv fn cli_result(s: V, a: [V]) -> V needs { Node } {
     let p = a[0]
-    if p.get("disposed").flag() { return s.none() }
+    let _ = a[2].get("cancel").call("dispose", [])
+    if p.get("disposed").flag() || a[2].get("token").get("isCancellationRequested").flag() { return s.none() }
     let report = s.parse(a[4].text())
+    if a[1].text() == "benchmark" && report.get("baseline").exists() {
+        return bench_show(s, p, a[2], report)
+    }
     if !report.exists() || report.get("ok").same(s.b(false)) {
         for text in [report.get("message"), report.get("error"), a[5], a[3].get("message")] {
             if text.text().trim() != "" { return s.error(text.text().trim()) }

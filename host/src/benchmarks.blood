@@ -1,0 +1,73 @@
+namespace addon
+
+priv fn bench_pick(s: V, p: V) -> V needs { Node } {
+    let folder = p.get("folder").get("uri")
+    let dir = s.code().get("Uri").call("joinPath", [folder, s.s(".blood"), s.s("bench")])
+    let files = s.builtin("fs").get("promises").call("readdir", [dir.get("fsPath")])
+    files.call("then", [s.bind("bench.list", [p, dir]), s.bind("bench.missing", [p, dir])])
+}
+
+priv fn bench_name(s: V, value: V) -> bool needs { Node } {
+    let pattern = s.global().get("RegExp").make([s.s("^[a-zA-Z0-9_][a-zA-Z0-9_-]*$$")])
+    value.kind() == 4 && pattern.call("test", [value]).flag()
+}
+
+priv fn bench_run(s: V, p: V, name: V, history: V) -> V needs { Node } {
+    if !bench_name(s, name) { return s.none() }
+    let flag = if history.exists() { "--compare" } else { "--save" }
+    let args = s.list([s.s("bench"), s.s(flag), name])
+    let job = s.promise().with("args", args).with("history", history)
+    let options = s.obj().with("location", s.code().get("ProgressLocation").get("Notification"))
+        .with("title", s.s("Benchmarking ${p.get("folder").get("name").text()}")).with("cancellable", s.b(true))
+    s.window().call("withProgress", [options, s.bind("bench.run", [p, job])])
+}
+
+priv fn bench_show(s: V, p: V, job: V, report: V) -> V needs { Node } {
+    let notes = Vec.new<str>()
+    let rows = report.get("notes")
+    for i in 0..rows.count() { notes.push(rows.at(i).text()) }
+    let name = job.get("args").at(2).text()
+    let text = bloodcode.benchmark_report(name, job.get("history").text(), report.get("baseline").json(), notes)
+    report_document(s, p, "Benchmarks · $name", s.s(text))
+}
+
+priv fn bench_dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
+    let p = a[0]
+    if p.get("disposed").flag() || !enabled(s) { return s.none() }
+    match action {
+        "bench.list" | "bench.missing" => {
+            if action == "bench.missing" && a[2].get("code").text() != "ENOENT" { return s.error(a[2].get("message").text()) }
+            let save = s.obj().with("label", s.s("$(add) Save a baseline…")).with("description", s.s("Run blood bench --save"))
+            let choices = s.list([save])
+            let files = a[2].call("sort", [])
+            for i in 0..files.count() {
+                let name = files.at(i).text().strip_suffix(".jsonl") ?? continue
+                if !bench_name(s, s.s(name)) { continue }
+                let uri = s.code().get("Uri").call("joinPath", [a[1], files.at(i)])
+                choices.push(s.obj().with("label", s.s("Compare with $name")).with("name", s.s(name)).with("uri", uri))
+            }
+            let opts = s.obj().with("title", s.s("Blood benchmarks · ${p.get("folder").get("name").text()}"))
+            s.window().call("showQuickPick", [choices, opts]).call("then", [s.bind("bench.choose", [p])])
+        },
+        "bench.choose" => {
+            if !a[1].exists() { return s.none() }
+            if a[1].get("uri").exists() {
+                let args = [a[1].get("uri").get("fsPath"), s.s("utf8")]
+                let read = s.builtin("fs").get("promises").call("readFile", args)
+                return read.call("then", [s.bind("bench.compare", [p, a[1].get("name")]), s.bind("bench.failed", [p])])
+            }
+            let opts = s.obj().with("title", s.s("Save a benchmark baseline")).with("value", s.s("main"))
+                .with("prompt", s.s("Add a run to .blood/bench/<name>.jsonl")).with("validateInput", s.bind("bench.validate", [p]))
+            s.window().call("showInputBox", [opts]).call("then", [s.bind("bench.save", [p])])
+        },
+        "bench.validate" => {
+            if bench_name(s, a[1]) { return s.none() }
+            s.s("Use letters, numbers, underscores or hyphens. Start with a letter, number or underscore.")
+        },
+        "bench.save" => bench_run(s, p, a[1], s.none()),
+        "bench.compare" => bench_run(s, p, a[1], a[2]),
+        "bench.run" => run_cli(s, p, "benchmark", a[1].with("token", a[3])),
+        "bench.failed" => s.error(a[1].get("message").text()),
+        _ => s.none(),
+    }
+}

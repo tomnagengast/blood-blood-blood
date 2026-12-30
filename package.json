@@ -189,6 +189,12 @@
         "enablement": "isWorkspaceTrusted"
       },
       {
+        "command": "vscode-blood.benchCompare",
+        "title": "Save or Compare Benchmarks…",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
         "command": "vscode-blood.profile",
         "title": "Profile Project",
         "category": "Blood",

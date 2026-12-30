@@ -1,0 +1,52 @@
+namespace bloodcode
+
+@derive(std.Json)
+priv struct Timing {
+    name: str
+    median_ns: f64
+    p95_ns: f64
+}
+
+@derive(std.Json)
+priv struct Baseline {
+    target: str
+    rows: Vec<Timing>
+}
+
+priv fn cell(text: str) -> str {
+    text.replace("\n", " ").replace("\r", " ").replace("|", "¦").replace("`", "'")
+}
+
+/// The compiler appends one result per run to a named baseline.
+pub fn benchmark_report(name: str, history: str, current: str, notes: [str]) -> str {
+    let fresh = std.json.decode<Baseline>(current) ?? return "Blood returned an unreadable benchmark result."
+    let head = "# Blood benchmarks\n\n`${cell(fresh.target)}` · "
+    let previous = Map.new<str, f64>()
+    if history.is_empty() {
+        head.push("Saved as `${cell(name)}`.")
+    } else {
+        let line = history.trim()
+        let start = if (try line.rfind("\n")) is .Ok(i) { i + 1 } else { 0u64 }
+        let old = std.json.decode<Baseline>(line[start..line.len()]) ?? return "Could not read the last run in this baseline."
+        if old.target != fresh.target { return "The baseline target differs from this workspace host." }
+        for row in old.rows { previous.insert(row.name.clone(), row.median_ns) }
+        head.push("Compared with the last run in `${cell(name)}`.")
+    }
+    for note in notes { head.push("\n\n> `${cell(note)}`") }
+    head.push("\n\nTimes are nanoseconds per iteration. Lower is faster.\n\n")
+    head.push("| Benchmark | Baseline median | Median | Change | 95th percentile |\n| --- | ---: | ---: | ---: | ---: |\n")
+    for row in fresh.rows {
+        let saved = "—"
+        let change = "—"
+        if previous.lookup(row.name) is .Some(before) {
+            saved = std.text.fmt_f64_fixed(before, 2)
+            if before > 0.0 {
+                let pct = (row.median_ns / before - 1.0) * 100.0
+                let sign = if pct > 0.0 { "+" } else { "" }
+                change = "$sign${std.text.fmt_f64_fixed(pct, 1)}%"
+            }
+        }
+        head.push("| `${cell(row.name)}` | $saved | ${std.text.fmt_f64_fixed(row.median_ns, 2)} | $change | ${std.text.fmt_f64_fixed(row.p95_ns, 2)} |\n")
+    }
+    head
+}

@@ -1,0 +1,11 @@
+namespace tempo
+
+pub fn bench_bpm(mut b: std.perf.Bencher) -> u64 {
+    let taps = 0i64
+    let total = 0i64
+    while b.step() {
+        total += bpm(taps, 8)
+        taps = (taps + 1) % 32
+    }
+    total.to_u64()
+}
