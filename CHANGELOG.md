@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.5
+
+VS Code now highlights `package.lock` automatically using the same Blood syntax as `package.blood`. Other `.lock` files keep their existing language mode.
+
 ## 0.3.4
 
 Center the Blood drop alongside VS Code’s default Seti file icons in Explorer and editor tabs.
