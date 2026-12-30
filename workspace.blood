@@ -1,10 +1,11 @@
 Workspace {
     members: [
-        ".", "core", "host", "assistant",
+        ".", "core", "host", "assistant", "companion", "parser", "intelligence",
         ".build/blood/pkg/syntax", ".build/blood/pkg/html", ".build/blood/pkg/semver",
         ".build/blood/pkg/mcp", ".build/blood/pkg/mcp/stdio", ".build/blood/pkg/mcp/skills",
         ".build/blood/pkg/mcp/client", ".build/blood/pkg/mcp/testing", ".build/blood/pkg/yaml",
         ".build/blood/pkg/jsonrpc", ".build/blood/pkg/graph", ".build/blood/pkg/mermaid",
         ".build/blood/pkg/xml", ".build/blood/pkg/color", ".build/blood/pkg/fuzzy",
+        ".build/blood/pkg/trie", ".build/tree_sitter",
     ]
 }

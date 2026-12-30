@@ -30,6 +30,7 @@ priv fn activate(s: V, context: V) -> V needs { Node } {
     s.keep(s.get("output"))
     register_providers(s)
     watch_projects(s)
+    register_ai(s)
     s.obj().with("extendMarkdownIt", s.bind("markdown", []))
 }
 
@@ -60,6 +61,17 @@ priv fn dispatch(s: V, action: str, a: [V]) -> V needs { Node } {
         "response" => response(s, a[0], a[1]),
         "workspaceSymbols" => workspace_symbols(s, a[0], a[1]),
         "flattenSymbols" => a[0].call("flat", []).call("filter", [s.global().get("Boolean")]),
+        "ai" => toggle_ai(s),
+        "consent" => consent(s, a[0], a[1]),
+        "aiChanged" => { refresh_ai(s); s.none() },
+        "servers" => servers(s),
+        "resolveServer" => resolve_server(s, a[0]),
+        "found" => index_files(s, a[0], a[1], true),
+        "indexFailed" => {
+            s.log(a[1].get("message").text())
+            index_files(s, a[0], s.list([]), true)
+        },
+        "fileChanged" => changed_file(s, a[0], a[1]),
         "initialized" => initialized(s, a[0], a[1]),
         "stdout" => receive(s, a[0], a[1]),
         "stderr" => { s.log(a[1].text().trim()); s.none() },

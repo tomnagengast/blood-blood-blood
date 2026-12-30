@@ -1,0 +1,62 @@
+namespace addon
+
+priv fn ai_allowed(s: V) -> bool needs { Node } {
+    enabled(s) && s.get("context").get("workspaceState").call("get", [s.s("blood.aiTools"), s.b(false)]).flag()
+}
+
+priv fn refresh_ai(s: V) needs { Node } {
+    let _ = s.get("aiChanged").call("fire", [])
+}
+
+priv fn register_ai(s: V) needs { Node } {
+    let emitter = s.code().get("EventEmitter").make([])
+    s.set("aiChanged", emitter)
+    s.keep(emitter)
+    let provider = s.obj().with("onDidChangeMcpServerDefinitions", emitter.get("event"))
+        .with("provideMcpServerDefinitions", s.bind("servers", []))
+        .with("resolveMcpServerDefinition", s.bind("resolveServer", []))
+    s.keep(s.code().get("lm").call("registerMcpServerDefinitionProvider", [s.s("blood"), provider]))
+    s.keep(s.commands().call("registerCommand", [s.s("vscode-blood.ai"), s.bind("ai", [])]))
+}
+
+priv fn servers(s: V) -> V needs { Node } {
+    let items = s.list([])
+    if !ai_allowed(s) { return items }
+    let projects = s.get("projects").values()
+    for i in 0..projects.count() {
+        let p = projects.at(i)
+        if !p.get("version").exists() { continue }
+        let folder = p.get("folder")
+        let name = folder.get("name").text()
+        let version = s.get("context").get("extension").get("packageJSON").get("version")
+        let args = s.list([s.s("--mcp"), p.get("compiler")])
+        let server = s.code().get("McpStdioServerDefinition").make([s.s("Blood · $name"), companion(s), args, s.obj(), version])
+        server.set("cwd", folder.get("uri"))
+        items.push(server)
+    }
+    items
+}
+
+priv fn resolve_server(s: V, server: V) -> V needs { Node } {
+    let project = s.project(server.get("cwd"))
+    if !ai_allowed(s) || !project.get("version").exists() { return s.none() }
+    if !project.get("compiler").same(server.get("args").at(1)) || !server.get("command").same(companion(s)) { return s.none() }
+    server
+}
+
+priv fn toggle_ai(s: V) -> V needs { Node } {
+    if !enabled(s) { return s.error("Enable compiler features in a trusted workspace first.") }
+    let active = ai_allowed(s)
+    let title = if active { "Disable Blood tools for this workspace?" } else { "Enable Blood tools for this workspace?" }
+    let detail = if active { "Your chat client will lose access to Blood’s compiler queries." }
+        else { "Your chat client can run local Blood queries. It may share signatures, paths, diagnostics and code excerpts with its model provider." }
+    let options = s.obj().with("modal", s.b(true)).with("detail", s.s(detail))
+    let button = if active { "Disable" } else { "Enable" }
+    s.window().call("showInformationMessage", [s.s(title), options, s.s(button)]).call("then", [s.bind("consent", [s.b(!active)])])
+}
+
+priv fn consent(s: V, active: V, choice: V) -> V needs { Node } {
+    if !choice.exists() || !enabled(s) { return s.none() }
+    s.get("context").get("workspaceState").call("update", [s.s("blood.aiTools"), active])
+        .call("then", [s.bind("aiChanged", [])])
+}

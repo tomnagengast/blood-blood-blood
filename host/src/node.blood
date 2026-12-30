@@ -100,7 +100,7 @@ pub fn V.text(v: V) -> str needs { Node } {
     let len = 0u64
     if Node.text(v.env, v.raw, mut buf.slice_mut(0, buf.len()), mut len) != 0 { return "" }
     buf.resize(len, 0)
-    std.text.from_utf8_lossy(buf.view_of())
+    std.bytes.Bytes.into_str_lossy(move buf)
 }
 
 pub fn V.number(v: V) -> u64 needs { Node } {

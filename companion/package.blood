@@ -1,0 +1,11 @@
+Package {
+    name: "companion"
+    entry: "companion.main"
+    deps: [
+        Dep { name: "bloodai", caps: [.Stdio, .Process] },
+        Dep { name: "bloodtree", caps: [.Random] },
+        Dep { name: "insight", caps: [.Random] },
+        Dep { name: "jsonrpc" },
+    ]
+    caps: [.Env, .Fs, .Process, .Stdio, .Random]
+}

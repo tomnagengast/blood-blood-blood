@@ -1,0 +1,102 @@
+namespace companion
+
+priv struct Editor {
+    compiler: str,
+    parser: bloodtree.Parser,
+    index: insight.Index,
+    open: Map<str, Buffer>,
+}
+
+priv struct Buffer {
+    doc: bloodtree.Document,
+    nodes: Vec<bloodtree.Node>,
+    source: str,
+    lines: Vec<u64>,
+}
+
+@derive(std.Json)
+priv struct File {
+    uri: str,
+    path: str,
+}
+
+priv fn buffer(mut e: Editor, uri: str, source: str) {
+    let doc = match e.open.remove(uri) {
+        .Some(prior) => {
+            let current = move prior.doc
+            bloodtree.update(mut e.parser, mut current, source)
+            move current
+        },
+        .None => bloodtree.parse(mut e.parser, source),
+    }
+    let nodes = bloodtree.nodes(e.parser, doc)
+    insight.update(mut e.index, uri, source)
+    insight.scopes(mut e.index, uri, nodes)
+    let lines: Vec<u64> = [0]
+    let bytes: [u8] = source
+    for i in 0..bytes.len() {
+        if bytes[i] == '\n' { lines.push(i + 1) }
+    }
+    e.open.insert(uri.clone(), Buffer { doc: move doc, nodes: move nodes, source: source.clone(), lines: move lines })
+}
+
+priv fn disk(mut e: Editor, uri: str, path: str) needs { std.sys.Fs } {
+    if e.open.get_view(uri) is .Some(_) { return }
+    let source = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => { insight.remove(mut e.index, uri); return }
+    }
+    insight.update(mut e.index, uri, source)
+}
+
+priv fn catalog(mut e: Editor) needs { std.sys.Process } {
+    let cmd = std.sys.command(e.compiler)
+    cmd.args = ["map", "--all", "--json", "--frozen"]
+    cmd.timeout_ns = 20_000_000_000
+    let result = std.sys.run_bytes(cmd, 32 * 1024 * 1024) ?? return
+    if result.status is .Code(0) && !result.truncated {
+        insight.catalog(mut e.index, std.text.from_utf8_lossy(result.stdout))
+    }
+}
+
+priv fn change(mut e: Editor, method: str, params: std.json.Cursor) needs { std.sys.Fs, std.sys.Process } fails { std.json.Bad } {
+    if method == "workspace/files" {
+        let files = params.field("files")?.decode<Vec<File>>()?
+        for file in files { disk(mut e, file.uri, file.path) }
+        if params.bool_or("catalog", false)? { catalog(mut e) }
+        return
+    }
+    let item = params.field("textDocument")?
+    let uri = item.field("uri")?.as_str()?
+    match method {
+        "textDocument/didOpen" => buffer(mut e, uri, item.field("text")?.as_str()?),
+        "textDocument/didChange" => buffer(mut e, uri, params.field("contentChanges")?.index(0)?.field("text")?.as_str()?),
+        "textDocument/didClose" => {
+            let _ = e.open.remove(uri)
+            disk(mut e, uri, params.field("path")?.as_str()?)
+        },
+        _ => {},
+    }
+}
+
+priv fn query(mut e: Editor, method: str, params: str) -> str needs { std.sys.Process } fails { std.json.Bad } {
+    if method == "initialize" { return r#"{"parser":"blood","incremental":true}"# }
+    if method == "blood/dependencies" { return diagram(e.compiler) }
+    if method == "textDocument/selectionRange" || method == "textDocument/foldingRange" || method == "blood/syntax" {
+        let data = std.json.Cursor.new(params)
+        let uri = data.field("textDocument")?.field("uri")?.as_str()?
+        let .Some(doc) = e.open.get_view(uri) else { return "null" }
+        return structure(doc, method, data)?
+    }
+    insight.handle(e.index, method, params)
+}
+
+priv fn diagram(compiler: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(compiler)
+    cmd.args = ["map", "--deps", "--json", "--limit", "1000", "--frozen"]
+    cmd.timeout_ns = 20_000_000_000
+    let result = std.sys.run_bytes(cmd, 16 * 1024 * 1024) ?? return "null"
+    if result.status is .Code(0) && !result.truncated {
+        return std.json.encode(bloodai.dependency_diagram(std.text.from_utf8_lossy(result.stdout)))
+    }
+    "null"
+}

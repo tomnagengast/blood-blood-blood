@@ -1,0 +1,105 @@
+namespace companion
+
+@derive(std.Json, Copy)
+priv struct Position { line: u64, character: u64 }
+@derive(std.Json, Copy)
+priv struct Range { start: Position, end: Position }
+@derive(std.Json, Copy)
+priv struct Fold { startLine: u64, endLine: u64 }
+@derive(std.Json)
+priv struct Crumb { label: str, description: str, range: Range }
+
+priv fn line_of(doc: Buffer, byte: u64) -> u64 {
+    let lo = 0u64
+    let hi = doc.lines.len()
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2
+        if doc.lines[mid] > byte { hi = mid } else { lo = mid }
+    }
+    lo
+}
+
+/// Parser offsets count UTF-8 bytes. Editor columns count UTF-16 code units.
+priv fn point(doc: Buffer, byte: u64) -> Position {
+    let line = line_of(doc, byte)
+    let bytes: [u8] = doc.source
+    let character = 0u64
+    for i in doc.lines[line]..byte {
+        let b = bytes[i]
+        if b < 0x80 || b >= 0xC0 { character += if b >= 0xF0 { 2 } else { 1 } }
+    }
+    Position { line, character }
+}
+
+priv fn offset(doc: Buffer, pos: Position) -> u64 {
+    if pos.line >= doc.lines.len() { return doc.source.len() }
+    let bytes: [u8] = doc.source
+    let i = doc.lines[pos.line]
+    let units = 0u64
+    while i < bytes.len() && bytes[i] != '\n' && units < pos.character {
+        units += if bytes[i] >= 0xF0 { 2 } else { 1 }
+        i += 1
+        while i < bytes.len() && (bytes[i] & 0xC0) == 0x80 { i += 1 }
+    }
+    i
+}
+
+priv fn folds(doc: Buffer) -> str {
+    let result = Vec.new<Fold>()
+    let bytes: [u8] = doc.source
+    for node in doc.nodes {
+        if !node.named || node.parent is .None || node.end <= node.start || node.end > bytes.len() { continue }
+        let first = line_of(doc, node.start)
+        let last = line_of(doc, node.end - 1)
+        if first >= last { continue }
+        let end = bytes[node.end - 1]
+        if end == '}' || end == ']' || end == ')' { last -= 1 }
+        if first >= last { continue }
+        if !result.is_empty() && result[result.len() - 1].startLine == first { continue }
+        result.push(Fold { startLine: first, endLine: last })
+    }
+    std.json.encode(result)
+}
+
+priv fn path_at(doc: Buffer, pos: Position, inspect: bool) -> str {
+    let at = offset(doc, pos)
+    let nearest: Option<u64> = .None
+    for i in 0..doc.nodes.len() {
+        let n = doc.nodes[i]
+        if n.start > at { break }
+        if n.named && n.start <= at && at <= n.end && n.end <= doc.source.len() { nearest = .Some(i) }
+    }
+    let chain = Vec.new<Crumb>()
+    while nearest is .Some(i) {
+        let n = doc.nodes[i]
+        nearest = n.parent
+        if !n.named || n.end > doc.source.len() { continue }
+        let range = Range { start: point(doc, n.start), end: point(doc, n.end) }
+        chain.push(Crumb { label: n.kind.clone(), description: n.field.clone(), range })
+        if chain.len() >= 64 { break }
+    }
+    if inspect { return std.json.encode(chain) }
+    if chain.is_empty() {
+        let range = std.json.encode(Range { start: pos, end: pos })
+        return "{\"range\":$range}"
+    }
+    let parent = ""
+    let last = ""
+    for j in 0..chain.len() {
+        let range = std.json.encode(chain[chain.len() - j - 1].range)
+        if range == last { continue }
+        parent = if parent == "" { "{\"range\":$range}" } else { "{\"range\":$range,\"parent\":$parent}" }
+        last = range
+    }
+    parent
+}
+
+priv fn structure(doc: Buffer, method: str, data: std.json.Cursor) -> str fails { std.json.Bad } {
+    if method == "textDocument/foldingRange" { return folds(doc) }
+    if method == "blood/syntax" { return path_at(doc, data.field("position")?.decode<Position>()?, true) }
+    let positions = data.field("positions")?.decode<Vec<Position>>()?
+    let ranges = Vec.new<str>()
+    for pos in positions { ranges.push(path_at(doc, pos, false)) }
+    let content = std.text.join(ranges, ",")
+    "[$content]"
+}

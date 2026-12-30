@@ -1,0 +1,62 @@
+namespace companion
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() == 2 && args[0] == "--mcp" { return bloodai.serve(args[1]) }
+        if args.len() != 3 || args[0] != "--editor" { return 2 }
+        let table = std.sys.Fs.read(args[1])?
+        let parser = bloodtree.load(table.view_of()) catch { err => { std.sys.Stdio.write_err_bytes("Invalid Blood grammar: ${err.msg}\n")?; return 3 } }
+        let editor = Editor { parser: move parser, compiler: args[2].clone(), index: insight.Index.new(), open: Map.new() }
+        serve(mut editor)?
+        0
+    }
+}
+
+/// Each editor process owns one workspace and serializes updates with requests.
+priv fn serve(mut editor: Editor) needs { std.sys.Stdio, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let chunk = std.bytes.Bytes.new()
+    let line = std.bytes.Bytes.new()
+    let output = std.bytes.Bytes.new()
+    loop {
+        chunk.clear()
+        let n = std.sys.Stdio.read_in_max(mut chunk, 65536)?
+        if n == 0 { return }
+        let bytes = chunk.view_of()
+        let from = 0u64
+        for i in 0..bytes.len() {
+            if bytes[i] != '\n' { continue }
+            line.push_bytes(bytes[from..i])
+            output.clear()
+            process(mut editor, line.view_of(), mut output)
+            if output.len() != 0 {
+                output.push_byte('\n')
+                std.sys.Stdio.write_out_no_sigpipe(output.view_of())?
+            }
+            line.clear()
+            from = i + 1
+        }
+        line.push_bytes(bytes[from..bytes.len()])
+        if line.len() > 64 * 1024 * 1024 { return }
+    }
+}
+
+priv fn process(mut editor: Editor, line: [u8], mut out: std.bytes.Bytes) needs { std.sys.Fs, std.sys.Process } {
+    let options = jsonrpc.Options { max_payload_bytes: 64 * 1024 * 1024 }
+    let packet = jsonrpc.parse_incoming_bytes_with(line, options) ?? return
+    let .Single { item } = packet else { return }
+    match item {
+        .Request { request } => {
+            let .Some(params) = request.params else { jsonrpc.encode_result_null_into(request.id, mut out); return }
+            let result = query(mut editor, request.method, params) ?? "null"
+            jsonrpc.encode_result_raw_into(request.id, result, mut out) catch {
+                jsonrpc.Error { .. } => { out.clear(); jsonrpc.encode_result_null_into(request.id, mut out) }
+            }
+        },
+        .Notification { notification } => {
+            let .Some(params) = notification.params else { return }
+            change(mut editor, notification.method, std.json.Cursor.new(params)) catch { std.json.Bad { .. } => return }
+        },
+        .Invalid { id, error } => jsonrpc.encode_error_into(id, error, mut out),
+    }
+}

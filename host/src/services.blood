@@ -1,6 +1,8 @@
 namespace addon
 
 priv fn start_services(s: V, p: V) needs { Node } {
+    start_worker(s, p)
+    refresh_ai(s)
     let server = connect(s, p, p.get("compiler"), s.strings(["lsp", "--stdio"]), false)
     p.set("server", server)
     let uri = p.get("folder").get("uri").uri_key()
@@ -18,10 +20,12 @@ priv fn initialized(s: V, ch: V, result: V) -> V needs { Node } {
     ch.set("live", s.b(true))
     let docs = p.get("opened").values()
     for i in 0..docs.count() { sync_channel(ch, "open", docs.at(i)) }
+    if ch.get("lines").flag() { return enumerate(s, ch) }
     ch.get("ready").call("resolve", [ch])
 }
 
 priv fn close_services(s: V, p: V) needs { Node } {
+    let _ = p.get("watcher").call("dispose", [])
     let _ = quit_channel(s, p.get("server"), "")
     let _ = quit_channel(s, p.get("worker"), "")
 }

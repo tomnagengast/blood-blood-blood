@@ -1,0 +1,58 @@
+namespace addon
+
+priv fn bundled(s: V, name: str) -> V needs { Node } {
+    s.get("context").call("asAbsolutePath", [s.s("dist/$name")])
+}
+
+priv fn companion(s: V) -> V needs { Node } {
+    let windows = s.global().get("process").get("platform").text() == "win32"
+    bundled(s, if windows { "companion.exe" } else { "companion" })
+}
+
+priv fn start_worker(s: V, p: V) needs { Node } {
+    let args = s.list([s.s("--editor"), bundled(s, "blood.bstb"), p.get("compiler")])
+    let ch = connect(s, p, companion(s), args, true)
+    p.set("worker", ch)
+    let _ = rpc(s, ch, "initialize", s.obj(), s.none()).call("then", [s.bind("initialized", [ch])])
+    let pattern = s.code().get("RelativePattern").make([p.get("folder"), s.s("**/*.{blood,🩸}")])
+    p.set("pattern", pattern)
+    let watcher = s.workspace().call("createFileSystemWatcher", [pattern])
+    p.set("watcher", watcher)
+    let listener = s.bind("fileChanged", [p])
+    for event in ["onDidCreate", "onDidDelete", "onDidChange"] { let _ = watcher.call(event, [listener]) }
+}
+
+priv fn enumerate(s: V, ch: V) -> V needs { Node } {
+    let p = ch.get("project")
+    let exclude = s.s("**/{.git,.build,.blood,node_modules,target,dist}/**")
+    let failed = s.bind("indexFailed", [ch])
+    s.workspace().call("findFiles", [p.get("pattern"), exclude]).call("then", [s.bind("found", [ch]), failed])
+}
+
+priv fn index_files(s: V, ch: V, files: V, first: bool) -> V needs { Node } {
+    if ch.get("closed").flag() { return s.none() }
+    let data = s.list([])
+    for i in 0..files.count() {
+        let uri = files.at(i)
+        if !s.project(uri).same(ch.get("project")) { continue }
+        data.push(s.obj().with("uri", uri.uri_key()).with("path", uri.get("fsPath")))
+    }
+    if first || data.count() > 0 {
+        notify(ch, "workspace/files", s.obj().with("files", data).with("catalog", s.b(first)))
+    }
+    if first {
+        let count = data.count()
+        s.log("Tree-sitter ready. Indexing $count Blood files and the compiler symbol map.")
+        let _ = ch.get("ready").call("resolve", [ch])
+    }
+    s.none()
+}
+
+priv fn changed_file(s: V, p: V, uri: V) -> V needs { Node } {
+    if p.get("disposed").flag() { return s.none() }
+    let path = uri.get("path").text()
+    for part in ["/.git/", "/.build/", "/.blood/", "/node_modules/", "/target/", "/dist/"] {
+        if path.contains(part) { return s.none() }
+    }
+    index_files(s, p.get("worker"), s.list([uri]), false)
+}

@@ -87,6 +87,7 @@ priv fn stop(s: V) -> V needs { Node } {
 
 priv fn restart(s: V) -> V needs { Node } {
     let _ = stop(s)
+    refresh_ai(s)
     if !enabled(s) { return s.none() }
     let folders = s.workspace().get("workspaceFolders")
     for i in 0..folders.count() {

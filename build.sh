@@ -8,7 +8,8 @@ fi
 test "$(git -C "$upstream" rev-parse HEAD)" = c3b7430d145ebedb7248e0b92a86780d14c8c211
 
 mkdir -p dist
-git -C "$upstream" sparse-checkout set pkg editors/textmate
+git -C "$upstream" sparse-checkout set pkg editors/textmate editors/tree-sitter/test/corpus
+sh parser/prepare.sh
 for file in src/*.cjs; do node --check "$file"; done
 cp "$upstream"/editors/textmate/blood.tmLanguage.json "$upstream"/editors/textmate/language-configuration.json dist/
 
