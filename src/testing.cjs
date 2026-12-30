@@ -1,21 +1,5 @@
 const vscode = require('vscode')
-const { execFile } = require('node:child_process')
-
-function query(command, cwd, args, signal) {
-  return new Promise((resolve, reject) => {
-    execFile(command, ['test', '--json', ...args], {
-      cwd, signal, maxBuffer: 32 * 1024 * 1024, windowsHide: true,
-    }, (error, stdout, stderr) => {
-      // Failed assertions also return a complete report with a nonzero exit code.
-      try {
-        const report = JSON.parse(stdout)
-        if (Array.isArray(report.choices)) return resolve(report)
-        if (report.message) return reject(new Error(report.message))
-      } catch {}
-      reject(new Error(stderr.trim() || stdout.trim() || error?.message || 'Missing Blood test report'))
-    })
-  })
-}
+const { query } = require('./compiler.cjs')
 
 exports.createTests = function createTests(folder, compiler) {
   const controller = vscode.tests.createTestController('blood:' + folder.uri.toString(), 'Blood · ' + folder.name)
@@ -27,7 +11,7 @@ exports.createTests = function createTests(folder, compiler) {
     discovery = new AbortController()
     const { signal } = discovery
     try {
-      const report = await query(compiler, cwd, ['--list'], signal)
+      const report = await query(compiler, cwd, ['test', '--list'], signal)
       if (signal.aborted) return
       const files = new Map()
       for (const choice of report.choices) {
@@ -75,7 +59,7 @@ exports.createTests = function createTests(folder, compiler) {
       selected.forEach(test => run.started(test))
       const args = request.include || request.exclude?.length
         ? ['--exact', ...[...selected.keys()].flatMap(name => ['-k', name])] : []
-      const report = await query(compiler, cwd, args, abort.signal)
+      const report = await query(compiler, cwd, ['test', ...args], abort.signal)
       const results = new Map(report.choices.map(choice => [choice.name, choice]))
       for (const [name, test] of selected) {
         const choice = results.get(name)

@@ -1,10 +1,8 @@
 **
 !package.json
 !README.md
-!src/extension.cjs
+!src/*.cjs
 !preview.css
 !dist/**
 !node_modules/**
-!src/editor.cjs
 node_modules/**/*.map
-!src/testing.cjs

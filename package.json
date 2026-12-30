@@ -80,6 +80,36 @@
         "title": "Restart Language Server",
         "category": "Blood",
         "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "vscode-blood.check",
+        "title": "Check Project",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "vscode-blood.lint",
+        "title": "Lint Project",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "vscode-blood.build",
+        "title": "Build Project",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "vscode-blood.run",
+        "title": "Run Project",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
+      },
+      {
+        "command": "vscode-blood.callers",
+        "title": "Find Direct Callers",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
       }
     ]
   },

@@ -10,6 +10,12 @@ Install [Blood](https://github.com/anomalyco/blood/releases/tag/v0.0.28) on the 
 
 If LegacyCodeHQ Blood is enabled, it retains control of compiler features by default. To try this extension’s native integration, disable LegacyCodeHQ for the workspace and reload. Set `vscode-blood.compilerFeatures` to `off` for syntax and preview support alone.
 
+## Project tools
+
+- Type `std.text.` or a project namespace followed by a dot. Suggestions show public names, signatures and documentation from `blood map`. These are namespace completions, without type inference for local variables.
+- Place the cursor on a symbol and run **Blood: Find Direct Callers**. Pick a caller to open its declaration. The compiler resolves names through `blood show --callers`.
+- Run **Blood: Check Project**, **Lint Project**, **Build Project** or **Run Project** from the Command Palette. Tasks run in the active editor’s workspace folder. Save edits first since CLI commands read files from disk.
+
 ## Test Explorer
 
 Open the folder containing `package.blood` or `workspace.blood`. The Testing view groups saved tests by source file using `blood test --list --json`. Run the whole project, a file or one test from its gutter icon. Save changes before running. Discovery refreshes on save, and **Test: Refresh Tests** picks up external changes.

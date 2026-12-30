@@ -17,6 +17,7 @@ function enabled() {
 
 exports.register = function register(context) {
   const { workspace, commands } = vscode
+  require('./tools.cjs').register(context, enabled, compilerPath)
   const clients = new Map()
   const suites = new Map()
   const output = vscode.window.createOutputChannel('Blood')
