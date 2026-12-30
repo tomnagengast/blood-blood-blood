@@ -16,7 +16,7 @@ Version 0.3.0 is an alpha for **Apple Silicon on macOS 15+** and **Linux x64 or 
 
 ## Try Tap Tempo
 
-Run **Blood: Open Tap Tempo Sample…** and choose a parent folder. VS Code copies [the bundled sample](https://github.com/tomnagengast/vscode-blood/tree/main/examples/tempo) into a new `tempo` folder and opens it in a new window.
+Run **Blood: Open Tap Tempo Sample…** and choose a parent folder. VS Code copies [the bundled sample](https://github.com/tomnagengast/blood-blood-blood/tree/main/examples/tempo) into a new `tempo` folder and opens it in a new window.
 
 1. In `src/main.blood`, press **F12** on `bpm` to open `src/tempo.🩸`.
 2. Open **Testing** and run all three tests. Set a breakpoint on line 6 and press **F5** to inspect 16 taps over 8 seconds.
@@ -79,4 +79,4 @@ Enable `vscode-blood.documentStyle` and reopen the preview for 16px body text, 1
 - `vscode-blood.compilerFeatures` defaults to `auto`, which leaves compiler features to LegacyCodeHQ Blood when it is enabled. Disable that extension and reload to switch, or choose `on` to run this integration explicitly. Choose `off` for grammar, snippets and Markdown alone.
 - If the debugger is missing, point `vscode-blood.lldbDapPath` to its executable on the workspace host. On Linux, use LLDB 23 for local variables and watches. LLDB 19 can stop at breakpoints but may leave Locals empty.
 
-See the [release notes](CHANGELOG.md) and [build instructions](CONTRIBUTING.md). Report problems with the platform, Blood version and a minimal example in [GitHub Issues](https://github.com/tomnagengast/vscode-blood/issues).
+See the [release notes](CHANGELOG.md) and [build instructions](CONTRIBUTING.md). Report problems with the platform, Blood version and a minimal example in [GitHub Issues](https://github.com/tomnagengast/blood-blood-blood/issues).
