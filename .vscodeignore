@@ -4,3 +4,6 @@
 !src/extension.cjs
 !preview.css
 !dist/**
+!node_modules/**
+!src/editor.cjs
+node_modules/**/*.map

@@ -1,9 +1,9 @@
 {
   "name": "vscode-blood",
   "publisher": "tomnagengast",
-  "displayName": "Blood for Markdown",
-  "description": "Highlight Blood code fences in VS Code's Markdown preview with Blood's own lexer.",
-  "version": "0.1.0",
+  "displayName": "Blood",
+  "description": "Edit Blood with the official grammar, compiler language server and native Markdown highlighting.",
+  "version": "0.2.0",
   "repository": "https://github.com/tomnagengast/vscode-blood.git",
   "engines": {
     "vscode": "^1.95.0"
@@ -13,7 +13,8 @@
   ],
   "main": "./src/extension.cjs",
   "activationEvents": [
-    "onLanguage:markdown"
+    "onLanguage:markdown",
+    "onLanguage:blood"
   ],
   "contributes": {
     "markdown.markdownItPlugins": true,
@@ -21,24 +22,81 @@
       "./preview.css"
     ],
     "configuration": {
-      "title": "Blood for Markdown",
+      "title": "Blood",
       "properties": {
         "vscode-blood.documentStyle": {
           "type": "boolean",
           "default": false,
           "scope": "resource",
           "description": "Use 16px document typography, neutral inline code and striped tables in all Markdown previews. Reopen the preview after changing this setting."
+        },
+        "vscode-blood.compilerPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Absolute path to the Blood executable on the workspace host. Defaults to BLOOD_COMPILER, ~/.blood/bin/blood or blood on PATH."
+        },
+        "vscode-blood.compilerFeatures": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "on",
+            "off"
+          ],
+          "default": "auto",
+          "description": "Start compiler features automatically unless LegacyCodeHQ Blood is enabled. Choose off for grammar and Markdown support only."
         }
       }
-    }
+    },
+    "languages": [
+      {
+        "id": "blood",
+        "aliases": [
+          "Blood"
+        ],
+        "extensions": [
+          ".blood"
+        ],
+        "configuration": "./dist/language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "blood",
+        "scopeName": "source.blood",
+        "path": "./dist/blood.tmLanguage.json"
+      }
+    ],
+    "breakpoints": [
+      {
+        "language": "blood"
+      }
+    ],
+    "commands": [
+      {
+        "command": "vscode-blood.restart",
+        "title": "Restart Language Server",
+        "category": "Blood",
+        "enablement": "isWorkspaceTrusted"
+      }
+    ]
   },
   "scripts": {
     "build": "sh build.sh",
     "test": "node --test test/*.test.cjs",
-    "package": "npm run build && npm test && vsce package --no-dependencies --skip-license"
+    "package": "npm run build && npm test && vsce package --skip-license"
   },
   "devDependencies": {
     "@vscode/vsce": "^4.1.1",
     "markdown-it": "^15.3.0"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Syntax highlighting and Markdown previews work without trust. Compiler commands require a trusted workspace."
+    }
   }
 }

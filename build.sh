@@ -9,6 +9,9 @@ fi
 test "$(git -C "$upstream" rev-parse HEAD)" = c3b7430d145ebedb7248e0b92a86780d14c8c211
 
 mkdir -p dist
+git -C "$upstream" sparse-checkout add editors/textmate
+cp "$upstream"/editors/textmate/blood.tmLanguage.json "$upstream"/editors/textmate/language-configuration.json dist/
+
 blood check
 blood build preview.highlight --emit cdylib --target wasm32-unknown-unknown -o dist/preview.wasm
 cp "$upstream"/LICENSE "$upstream"/THIRD-PARTY-NOTICES.md "$upstream"/UNICODE-LICENSE.txt dist/

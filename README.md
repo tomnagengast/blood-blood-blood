@@ -1,8 +1,16 @@
-# Blood for Markdown
+# Blood for VS Code
 
-`tomnagengast.vscode-blood` highlights Blood examples in VS Code’s built-in Markdown preview. It works alongside LegacyCodeHQ’s Blood extension. Your existing language server, debugger, editor grammar and test tools stay in charge of `.blood` files.
+Open a folder containing a Blood project and edit a `.blood` file. The extension uses Blood’s official TextMate grammar and editing rules for syntax highlighting, indentation, comments and bracket pairs.
 
-## Try it
+## Compiler support
+
+In a trusted workspace, opening a Blood file starts `blood lsp --stdio` for its folder. Try F12 on a function call, hover over a name, search the outline or workspace symbols, or edit a name to see compiler diagnostics before saving. These features depend on the installed compiler. This extension does not provide a debugger.
+
+Install [Blood](https://github.com/anomalyco/blood/releases/tag/v0.0.28) on the machine hosting the workspace. The extension checks `vscode-blood.compilerPath`, then `BLOOD_COMPILER`, the standard installation under `~/.blood/bin`, and PATH. Use **Blood: Restart Language Server** after updating the compiler.
+
+If LegacyCodeHQ Blood is enabled, it retains control of compiler features by default. To try this extension’s native integration, disable LegacyCodeHQ for the workspace and reload. Set `vscode-blood.compilerFeatures` to `off` for syntax and preview support alone.
+
+## Markdown preview
 
 Install the VSIX with **Extensions: Install from VSIX**. In a Remote SSH window, install it on the SSH host. Open a Markdown file containing a fenced block labeled `blood` and run **Markdown: Open Preview**.
 

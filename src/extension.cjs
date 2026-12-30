@@ -30,7 +30,8 @@ function renderBlood(module, source, escape) {
   return html
 }
 
-exports.activate = function activate() {
+exports.activate = function activate(context) {
+  if (context) require('./editor.cjs').register(context)
   const module = new WebAssembly.Module(readFileSync(join(__dirname, '../dist/preview.wasm')))
   return {
     extendMarkdownIt(md) {
